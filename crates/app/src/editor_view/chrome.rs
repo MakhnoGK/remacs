@@ -16,7 +16,7 @@ use remacs_theme::{color, font, glass};
 
 use super::{
     CLOSE_KEY, COPY_MESSAGE_KEY, EditorView, FOOTER_FADE_HEIGHT, Metrics, OpenMessage,
-    PromptSurface, ROW_MARGIN, TEXT_TOP, TITLE_BAR_HEIGHT,
+    PromptSurface, ROW_MARGIN,
 };
 use crate::bottom_row::{
     CardKeys, FittedHints, Hints, PrefixKeys, echo_room, fit_hints, render_hints,
@@ -34,13 +34,30 @@ use crate::popup_view::{Placement, PopupView, render_popup};
 use crate::preview_view::render_preview;
 use crate::settings::SpinnersSettings;
 use crate::spinner::{ring, shown_segments};
+use crate::tabs_view::CHIP_HEIGHT;
 use crate::transition::{Look, Retained, Side};
 use crate::widgets::{
-    PressExt, Scrolled, StyleExt, icon, modified_dot, over, pill, pill_separator, tone_color,
+    PressExt, Scrolled, StyleExt, capsule, icon, modified_dot, over, pill, pill_separator,
+    tone_color,
 };
 
 /// Per mode; one popup shows a handful.
 const MAX_HIGHLIGHTED_SNIPPETS: usize = 64;
+/// On each side of the title in its capsule.
+const TITLE_PADDING: f32 = 14.0;
+/// Between capsules side by side.
+const CAPSULE_GAP: f32 = 8.0;
+
+/// Drags the frame by `element`, as a title bar would; a double click zooms it.
+fn drags_window(element: Div) -> Div {
+    element.on_mouse_down(MouseButton::Left, |event, window, cx| {
+        cx.stop_propagation();
+        match event.click_count {
+            2 => window.titlebar_double_click(),
+            _ => window.start_window_move(),
+        }
+    })
+}
 
 impl EditorView {
     /// Popups next to the text they belong to, e.g. completions under the word or the
@@ -88,7 +105,7 @@ impl EditorView {
                 if row < 0.0 {
                     return None;
                 }
-                let line_top = origin.y + px(TEXT_TOP) + line_height * row;
+                let line_top = origin.y + px(self.title.text_top()) + line_height * row;
                 if line_top >= window_bottom {
                     return None;
                 }
@@ -104,7 +121,7 @@ impl EditorView {
                     anchor_left,
                     line_top,
                     line_bottom: line_top + line_height,
-                    area_top: px(TITLE_BAR_HEIGHT),
+                    area_top: px(self.title.text_top()),
                     window_width: frame_size.width,
                     window_height: frame_size.height,
                 };
@@ -130,7 +147,7 @@ impl EditorView {
                 let name = name.clone();
                 let bounds = screen_bounds(window.viewport_size(), pane.height);
                 let under = over(glass::pane(), glass::window_tint());
-                self.render_screen_in(&name, bounds, Point::default(), under, window, cx)
+                self.render_screen_in(&name, bounds, px(0.0), Point::default(), under, window, cx)
             }
             _ => None,
         };
@@ -194,25 +211,70 @@ impl EditorView {
         render_preview(preview, &|code| self.faces_of(code))
     }
 
-    /// The window buffer's name in the middle of the title bar, unless chips name it; with
-    /// other windows, its own name, bright only in the selected one. Named as buffers are
-    /// listed: a terminal by the title its program sets.
-    pub(super) fn render_header(&self, titled: bool, split: bool) -> Div {
-        let name = self.editor.shown_name(self.editor.window_buffer());
-        let header = div().across().top_0().h(px(TITLE_BAR_HEIGHT)).row(6.0).justify_center();
-        let header = header.ui().text_size(px(font::ui_size()));
+    /// A window's header: `tabs` on its left, else its title in the middle, `toolbar` on its
+    /// right; `capsuled` at the frame's top, each in a capsule that drags the frame where no
+    /// chip or button takes the click.
+    pub(super) fn render_header(
+        &self,
+        tabs: Option<AnyElement>,
+        toolbar: Option<AnyElement>,
+        split: bool,
+        capsuled: bool,
+    ) -> Div {
+        let title = self.title;
+        let in_capsule = |inner: Div, padding: f32| match capsuled {
+            true => drags_window(capsule(title.height).px(px(padding)).child(inner)),
+            false => inner,
+        };
+        let chips_padding = (title.height - CHIP_HEIGHT) / 2.0;
+        let chips = |chips: AnyElement| in_capsule(div().flex().child(chips), chips_padding);
+        let side = || div().absolute().top_0().bottom_0().flex().items_center();
+        let name = (tabs.is_none()).then(|| self.render_title(split)).flatten().map(|name| {
+            let name = in_capsule(name, TITLE_PADDING);
+            div().absolute().inset_0().flex().items_center().justify_center().child(name)
+        });
+        div()
+            .absolute()
+            .inset_0()
+            .ui()
+            .text_size(px(font::ui_size()))
+            .children(name)
+            .children(tabs.map(|tabs| side().left(px(self.header_left())).child(chips(tabs))))
+            .children(toolbar.map(|bar| side().right(px(title.margin)).child(chips(bar))))
+    }
+
+    /// The window buffer's name; with other windows, its own name, bright only in the
+    /// selected one. Named as buffers are listed: a terminal by the title its program sets.
+    fn render_title(&self, split: bool) -> Option<Div> {
         // Elsewhere than on macOS the desktop's title bar already says it.
-        if !titled || (!split && cfg!(not(target_os = "macos"))) {
-            return header;
+        if !split && cfg!(not(target_os = "macos")) {
+            return None;
         }
+        let name = self.editor.shown_name(self.editor.window_buffer());
+        let title = div().row(6.0);
         if split {
             let name = div().fg(color::fg_dim()).child(name);
-            return header.child(name.when(self.drawing_selected(), |name| {
+            return Some(title.child(name.when(self.drawing_selected(), |name| {
                 name.font_weight(gpui::FontWeight::MEDIUM).fg(color::fg_main())
-            }));
+            })));
         }
         let suffix = div().fg(color::fg_dim()).child("— Remacs");
-        header.child(div().font_weight(gpui::FontWeight::MEDIUM).child(name)).child(suffix)
+        Some(title.child(div().font_weight(gpui::FontWeight::MEDIUM).child(name)).child(suffix))
+    }
+
+    /// Where a window's header starts its chips: past macOS's window buttons in the frame's
+    /// top left corner.
+    pub(super) fn header_left(&self) -> f32 {
+        let title = self.title;
+        let cornered = self.frame_buttons && self.window_state.clip.origin == Point::default();
+        title.margin + if cornered { title.buttons_width() + CAPSULE_GAP } else { 0.0 }
+    }
+
+    /// The capsule macOS's window buttons sit in, dragging the frame around them.
+    pub(super) fn render_window_buttons(&self) -> Option<Div> {
+        let title = self.title;
+        let capsule = capsule(title.height).absolute().left(px(title.margin)).top(px(title.margin));
+        self.frame_buttons.then(|| drags_window(capsule.w(px(title.buttons_width()))))
     }
 
     /// The window buffer's outline in the rows that fit `height`, the viewport set to them.

@@ -13,11 +13,12 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
+use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::test::TermSize;
 use alacritty_terminal::term::{self, Term};
 use alacritty_terminal::tty::{self, Pty, Shell};
-use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor, Rgb};
+use alacritty_terminal::vte::ansi::{ClearMode, CursorShape, CursorStyle, Handler, Processor, Rgb};
 use remacs_core::{Notifier, ScreenSize};
 
 use crate::scan::{END_LINK, Mark, Report, Scanner, prompt_link};
@@ -25,7 +26,7 @@ use crate::settings::TerminalSettings;
 
 const READ_SIZE: usize = 64 * 1024;
 /// Until the first layout tells the real size.
-const INITIAL_SIZE: ScreenSize = ScreenSize { columns: 80, rows: 24 };
+const INITIAL_SIZE: ScreenSize = ScreenSize { columns: 80, rows: 24, above: 0 };
 /// What ends a word for `M-f`, `M-b` and a double click: punctuation, but not what
 /// paths and flags are made of, so that one is taken whole.
 const WORD_SEPARATORS: &str = ",│`|:\"' ()[]{}<>\t;=!@#$%^&*+\\?";
@@ -60,6 +61,8 @@ pub struct Inbox {
     pub clipboard: Option<String>,
     /// Where commands' prompts start and how they end, in order, and when.
     pub marks: Vec<(Mark, SystemTime)>,
+    /// Until then what scrolls into the scrollback is cleared, the screen having been.
+    pub clear_until: Option<Instant>,
 }
 
 /// Hears the emulator; it runs on the reading thread.
@@ -191,6 +194,7 @@ impl Session {
 
     /// Fits the screen and tells the programs, as a window resized would.
     pub fn resize(&self, size: ScreenSize) {
+        let size = ScreenSize { above: 0, ..size };
         if size == self.size.get() || size.columns == 0 || size.rows == 0 {
             return;
         }
@@ -208,6 +212,14 @@ impl Session {
 
     pub fn size(&self) -> ScreenSize {
         self.size.get()
+    }
+
+    /// Clears the scrollback, and for `wait` what scrolls into it.
+    pub fn clear_scrollback(&self, wait: Duration) {
+        lock(&self.inbox).clear_until = Some(Instant::now() + wait);
+        let mut screen = self.screen.lock();
+        screen.clear_screen(ClearMode::Saved);
+        screen.scroll_display(Scroll::Bottom);
     }
 
     /// Whether the program in the foreground is the shell itself, waiting for a command.
@@ -296,6 +308,8 @@ impl Reader {
                 // EIO once every program holding the terminal has ended.
                 Err(_) => break,
             };
+            let clearing =
+                lock(&self.inbox).clear_until.is_some_and(|until| Instant::now() < until);
             {
                 let mut screen = self.screen.lock();
                 for piece in scanner.split(&buffer[..read]) {
@@ -303,6 +317,9 @@ impl Reader {
                     if let Some(report) = piece.report {
                         self.take_report(report, &mut parser, &mut screen, &mut prompts);
                     }
+                }
+                if clearing {
+                    screen.clear_screen(ClearMode::Saved);
                 }
             }
             lock(&self.inbox).output = true;

@@ -7,8 +7,8 @@ use serde::Deserialize;
 const PANEL_HEIGHTS: RangeInclusive<f32> = 120.0..=1200.0;
 const PADDINGS: RangeInclusive<f32> = 0.0..=64.0;
 const SCROLLBACK_LINES: RangeInclusive<usize> = 0..=1_000_000;
-/// Milliseconds.
-const KILL_TIMEOUTS: RangeInclusive<u64> = 0..=60_000;
+/// Milliseconds, of `kill-timeout` and `clear-wait`.
+const WAITS: RangeInclusive<u64> = 0..=60_000;
 
 /// `terminal.toml`.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -42,6 +42,9 @@ pub struct TerminalSettings {
     /// Milliseconds a closed terminal's programs have to end after the hangup signal
     /// before they are killed.
     pub kill_timeout: u64,
+    /// Milliseconds after `terminal-clear` in which what the shell drawing its prompt
+    /// again scrolls into the scrollback is cleared too.
+    pub clear_wait: u64,
     /// Keys remacs keeps while a terminal has the keys, in Emacs notation; a prefix
     /// keeps every sequence it starts. ⌘ keys always stay with remacs.
     pub editor_keys: Vec<String>,
@@ -103,6 +106,7 @@ impl Default for TerminalSettings {
             shell_integration: true,
             kitty_keyboard: true,
             kill_timeout: 2_000,
+            clear_wait: 500,
             editor_keys: ["C-x", "M-x", "C-`", "M-<f12>"].map(str::to_owned).to_vec(),
             env: [
                 ("TERM", "xterm-256color"),
@@ -150,12 +154,12 @@ impl Section for TerminalSettings {
                 SCROLLBACK_LINES.end()
             ));
         }
-        if !KILL_TIMEOUTS.contains(&self.kill_timeout) {
-            return Err(format!(
-                "kill-timeout must be {} to {}",
-                KILL_TIMEOUTS.start(),
-                KILL_TIMEOUTS.end()
-            ));
+        if let Some((name, _)) =
+            [("kill-timeout", self.kill_timeout), ("clear-wait", self.clear_wait)]
+                .into_iter()
+                .find(|(_, millis)| !WAITS.contains(millis))
+        {
+            return Err(format!("{name} must be {} to {}", WAITS.start(), WAITS.end()));
         }
         if let Some(keys) = self
             .editor_keys

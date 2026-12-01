@@ -46,6 +46,7 @@ pub fn screen_size(width: Pixels, height: Pixels, cell: Cell) -> ScreenSize {
     ScreenSize {
         columns: (width / cell.width).floor().max(1.0) as usize,
         rows: (height / cell.height).floor().max(1.0) as usize,
+        above: 0,
     }
 }
 
@@ -58,26 +59,34 @@ pub fn cell_at(x: Pixels, y: Pixels, cell: Cell) -> (usize, usize) {
 
 /// The screen filling its parent, its cells `inset` from the edges. With more scrolled
 /// past above, its top, inset included, dissolves into `under`, what it is drawn on, as
-/// scrolled text does. `tip` is the row whose mark the mouse is or was over, whether over
-/// the mark's plate rather than its edge, and how its tooltip comes or goes.
+/// scrolled text does; with a `band` over its top, the rows scrolled past go on through
+/// it, dissolving, and the top row stays clear. `tip` is the row whose mark the mouse is
+/// or was over, whether over the mark's plate rather than its edge, and how its tooltip
+/// comes or goes.
 pub fn render_screen(
     screen: Screen,
     cell: Cell,
     inset: Point<Pixels>,
+    band: Pixels,
     under: Hsla,
     tip: Option<((usize, bool), Look)>,
     cx: &mut Context<EditorView>,
 ) -> Div {
-    let Screen { rows, cursor, banner, notice, mode: _, search, above, flash, pointing } = screen;
+    let Screen { rows, past, cursor, banner, notice, mode: _, search, above, flash, pointing } =
+        screen;
     let root =
         div().relative().size_full().overflow_hidden().when(pointing, |root| root.cursor_pointer());
     if let Some(notice) = notice {
         return root.child(render_notice(notice));
     }
-    let runs = rows.iter().enumerate().flat_map(|(row, line)| render_row(row, line, cell));
+    let font = || div().mono().text_size(cell.font_size).line_height(cell.height);
+    let row_runs = |rows: &[ScreenRow], first_top: Pixels| -> Vec<Div> {
+        let tops = (0..).map(|row| first_top + cell.height * row as f32);
+        rows.iter().zip(tops).flat_map(|(line, top)| render_row(top, line, cell)).collect()
+    };
+    let text = |runs| font().absolute().inset_0().text_color(rgb(color::fg_body())).children(runs);
     let cursor = cursor.map(|cursor| render_cursor(cursor, &rows, cell));
-    let font = div().mono().text_size(cell.font_size).line_height(cell.height);
-    let cells = font.absolute().inset_0().text_color(rgb(color::fg_body())).children(runs);
+    let cells = text(row_runs(&rows, px(0.0)));
     let marks = render_marks(&rows, cell, inset.x, tip, cx);
     let padded = div().absolute().top(inset.y).bottom(inset.y).left(inset.x).right(inset.x);
     let fade = f32::from(inset.y + cell.height);
@@ -86,15 +95,29 @@ pub fn render_screen(
         .inset_0()
         .rounded_fill(10.0, glass::ink(0x0f))
         .bordered(color::warning() << 8 | 0x66);
-    root.child(padded.child(cells.children(cursor)).children(marks))
-        .when(above, |root| root.child(edge_fade(Edge::Top, fade, under)))
+    let screen = root
+        .child(padded.child(cells.children(cursor)).children(marks))
+        .when(above && band == px(0.0), |root| root.child(edge_fade(Edge::Top, fade, under)))
         .children(banner.map(render_banner))
         .children(search.map(render_search))
-        .when(flash, |root| root.child(flashed))
+        .when(flash, |root| root.child(flashed));
+    if band == px(0.0) {
+        return screen;
+    }
+    // Up to the top row, the last row scrolled past ending where it starts.
+    let room = band + inset.y;
+    let past_top = room - cell.height * past.len() as f32;
+    let past_rows = div().absolute().top_0().left(inset.x).right(inset.x).h(room).overflow_hidden();
+    let past_rows = past_rows.child(text(row_runs(&past, past_top)));
+    div()
+        .relative()
+        .size_full()
+        .child(past_rows)
+        .child(div().absolute().top(band).left_0().right_0().bottom_0().child(screen))
+        .when(above, |all| all.child(edge_fade(Edge::Top, f32::from(room), under)))
 }
 
-fn render_row(row: usize, line: &ScreenRow, cell: Cell) -> Vec<Div> {
-    let top = cell.height * row as f32;
+fn render_row(top: Pixels, line: &ScreenRow, cell: Cell) -> Vec<Div> {
     let mut column = 0;
     let runs = line.runs.iter().filter_map(|run| {
         let left = cell.width * column as f32;

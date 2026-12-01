@@ -10,7 +10,7 @@ use remacs_core::{Action, Axis, MouseSelection, ScreenMouse};
 use remacs_theme::font;
 
 use super::screen::screen_button;
-use super::{EditorView, Metrics, ROW_MARGIN, TEXT_TOP};
+use super::{EditorView, Metrics, ROW_MARGIN};
 use crate::outline_view::{COMMIT_HEIGHT, fitting_commits};
 use crate::smooth_scroll::wheel_delta;
 use crate::table_view::ROW_PITCH;
@@ -277,11 +277,15 @@ impl EditorView {
         under.min(last_line).cmp(&line.min(last_line)) as isize
     }
 
-    /// The line drawn at `y` in the frame, none above the text, the line count below it.
+    /// The line drawn at `y` in the frame, scrolled past under the capsules included; none
+    /// above the text, the line count below it.
     fn line_at(&self, y: Pixels) -> Option<usize> {
-        let y = y - self.window_state.frame.origin.y;
-        let rows = (y - px(TEXT_TOP)) / px(self.text_font().line_height);
-        let row = (rows >= 0.0).then(|| (self.window_state.vertical.shown() + rows) as usize)?;
+        let state = &self.window_state;
+        let y = y - state.frame.origin.y;
+        let text_top = px(self.title.text_top());
+        let rows = (y - text_top) / px(self.text_font().line_height);
+        let row = state.vertical.shown() + rows;
+        let row = (y >= text_top - state.fade_room && row >= 0.0).then_some(row as usize)?;
         let buffer = self.editor.window_buffer();
         let shown = buffer.shown_lines();
         Some(if row < shown.rows() { shown.line_at(row) } else { buffer.text().line_count() })

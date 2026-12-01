@@ -19,7 +19,8 @@ use crate::widgets::{
     segment, segmented, shadow, state_letter, svg_icon, text_with_cursor,
 };
 
-const LIST_TOP: f32 = 52.0;
+/// Under where a window's text starts, as are other tops.
+const LIST_TOP: f32 = 8.0;
 const LIST_SIDE: f32 = 16.0;
 pub const LIST_BOTTOM: f32 = 60.0;
 const BAR_HEIGHT: f32 = 32.0;

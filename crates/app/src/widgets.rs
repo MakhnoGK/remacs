@@ -536,14 +536,20 @@ pub fn modified_dot() -> impl IntoElement {
 
 /// A translucent floating bar over the bottom of the window, like the status pill.
 pub fn pill() -> Div {
+    pill_glass(9.0).row(2.0).p(px(3.0)).status_text(color::fg_faint())
+}
+
+/// A pill as round as it is `height` tall, over the window's top.
+pub fn capsule(height: f32) -> Div {
+    pill_glass(height / 2.0).row(6.0).flex_none().h(px(height))
+}
+
+fn pill_glass(radius: f32) -> Div {
     div()
-        .row(2.0)
-        .p(px(3.0))
-        .rounded_fill(9.0, glass::pill())
+        .rounded_fill(radius, glass::pill())
         .glass_blur(glass::PILL_BLUR, 1.0)
         .bordered(glass::pill_border())
         .shadow(vec![shadow(glass::shadow(0x59), 4.0, 14.0, 0.0)])
-        .status_text(color::fg_faint())
 }
 
 pub fn pill_separator() -> Div {

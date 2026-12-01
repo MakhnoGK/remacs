@@ -41,8 +41,8 @@ use crate::popup_view::DocumentationScroll;
 use crate::settings::{
     BottomSettings, DiffSettings, DocumentationSettings, FoldsSettings, GlassSettings,
     KeyboardSettings, MouseSettings, ProblemsSettings, PromptsSettings, ReadSettings,
-    ScrollSettings, SelectionSettings, SwatchesSettings, TransitionsSettings, UiSettings,
-    ZoomSettings, read_settings, report,
+    ScrollSettings, SelectionSettings, SwatchesSettings, TitleSettings, TransitionsSettings,
+    UiSettings, ZoomSettings, read_settings, report,
 };
 use crate::smooth_scroll::{Glide, SmoothScroll};
 use crate::table_view::SIDE_ROOM;
@@ -52,11 +52,8 @@ use crate::widgets::{Scrolled, StyleExt, code_font_features};
 use screen::ScreenArea;
 use windows::{lay_out, render_dividers};
 
-const TITLE_BAR_HEIGHT: f32 = 44.0;
 /// Over the status pill; point stays above it.
 const FOOTER_FADE_HEIGHT: f32 = 56.0;
-/// Right under the title bar: the top fade's line keeps the text off it.
-const TEXT_TOP: f32 = TITLE_BAR_HEIGHT;
 const ROW_MARGIN: f32 = 8.0;
 const ROW_RADIUS: f32 = 6.0;
 /// While a message is open whole: Emacs's copy and quit keys.
@@ -153,6 +150,9 @@ pub struct EditorView {
     /// The first key not yet drawn, while `logs.toml` asks for `frame-latency`.
     key_pressed_at: Option<Instant>,
     bottom: BottomSettings,
+    title: TitleSettings,
+    /// macOS's window buttons show in the frame's top left corner: not in full screen.
+    frame_buttons: bool,
     transitions: TransitionsSettings,
     surfaces: Surfaces,
     /// The echo area's message is shown whole above it, until the next key or click.
@@ -213,8 +213,10 @@ struct WindowState {
     showing_rows: bool,
     /// The window buffer was last drawn as a screen.
     showing_screen: bool,
-    /// Its title bar was last drawn with nothing in it.
+    /// Its header was last drawn with no chips or toolbar.
     bare_title_bar: bool,
+    /// Over the text's top: lines scrolled past go on, faded, under the capsules.
+    fade_room: Pixels,
 }
 
 /// What comes and goes over the editor, each kept to be drawn as it goes.
@@ -394,6 +396,8 @@ impl EditorView {
             screen_drawn: false,
             key_pressed_at: None,
             bottom,
+            title: ui.title,
+            frame_buttons: false,
             transitions: ui.transitions,
             surfaces: Surfaces::default(),
             message_open: false,
@@ -437,6 +441,7 @@ impl EditorView {
         self.swatches = read.ui.swatches;
         self.selection = read.ui.selection;
         self.bottom = read.ui.bottom();
+        self.title = read.ui.title;
         self.transitions = read.ui.transitions;
         self.editor.message_log_mut().set_limit(self.bottom.echo.history);
         self.editor.set_settings(read.settings);
@@ -540,6 +545,7 @@ impl Render for EditorView {
             self.applied_appearance = Some(appearance);
         }
         self.follow_selection();
+        self.frame_buttons = cfg!(target_os = "macos") && !window.is_fullscreen();
         let shown_pane = self.editor.pane();
         let reserved =
             px(shown_pane.as_ref().map_or(0.0, |pane| pane.height + PANE_BOTTOM + PANE_GAP));
@@ -561,10 +567,10 @@ impl Render for EditorView {
         lay_out(&layout, area, &mut areas, &mut dividers);
         let settings =
             self.editor.find_plugin_state::<WindowsSettings>().cloned().unwrap_or_default();
-        let header_height = settings.header_height;
+        let header_height = px(settings.header_height);
+        let text_top = px(self.title.text_top());
         // The limits are of text: a window also has its title and line numbers.
-        let min_height =
-            px(self.text_font().line_height) * settings.min_lines as f32 + px(TEXT_TOP);
+        let min_height = px(self.text_font().line_height) * settings.min_lines as f32 + text_top;
         let metrics = self.metrics(window);
         let min_width = metrics.char_width * settings.min_columns as f32
             + self.gutter_width(metrics)
@@ -583,18 +589,22 @@ impl Render for EditorView {
             state.area = window_area;
             let at_top = window_area.origin.y == px(0.0);
             let at_bottom = window_area.bottom() == area.bottom();
-            // A window under another is drawn as one with a title bar, its top hidden
+            // A window under another is drawn as one at the frame's top, its top hidden
             // under the strip naming it; one over another as one with the bottom row
             // under it, hidden past its bottom.
-            // Elsewhere than on macOS, whose buttons it holds, a title bar with nothing in
-            // it is left out; that shows once the window is drawn, so the last drawing tells.
+            // Elsewhere than on macOS, whose buttons are at its top, a window alone with no
+            // capsule over it leaves their room to the text; that shows once the window is
+            // drawn, so the last drawing tells.
             let bare = cfg!(not(target_os = "macos")) && !split && state.bare_title_bar;
-            let title_height = px(match (at_top, bare) {
-                (true, true) => 0.0,
-                (true, false) => TITLE_BAR_HEIGHT,
+            let title_height = match (at_top, bare) {
+                (true, true) => px(0.0),
+                (true, false) => text_top,
                 (false, _) => header_height,
-            });
-            let hidden_top = px(TITLE_BAR_HEIGHT) - title_height;
+            };
+            let hidden_top = text_top - title_height;
+            let capsuled = at_top && !bare;
+            // Under the capsules text scrolled past goes on up to the frame's edge.
+            state.fade_room = if capsuled { text_top } else { px(0.0) };
             let below = window_area.bottom();
             let (clip_bottom, frame_bottom, reserved) = match at_bottom {
                 true => (frame_size.height, frame_size.height, reserved),
@@ -608,14 +618,14 @@ impl Render for EditorView {
             );
             state.reserved = reserved;
             let parts = self.render_window(&screen_owners, window, cx);
-            let bare_title_bar = parts.toolbar.is_none() && !parts.tabbed;
+            let bare_title_bar = parts.toolbar.is_none() && parts.tabs.is_none();
             if self.window_state.bare_title_bar != bare_title_bar {
                 self.window_state.bare_title_bar = bare_title_bar;
                 cx.notify();
             }
             let state = &self.window_state;
             let (clip, frame) = (state.clip, state.frame);
-            let header_parts = self.render_header(!parts.tabbed, split).children(parts.toolbar);
+            let header_parts = self.render_header(parts.tabs, parts.toolbar, split, capsuled);
             let body = placed(Bounds::new(point(px(0.0), -hidden_top), frame.size))
                 .when(id != selected, |body| body.opacity(settings.inactive_opacity));
             // The pane and the bottom row over a window's bottom take the mouse without
@@ -627,10 +637,16 @@ impl Render for EditorView {
             });
             let clipped = placed(clip).overflow_hidden().capture_any_mouse_down(select);
             bodies.push(clipped.child(body.child(parts.body)));
-            // A title bar's contents, centered on the strip that shows.
-            let header_size = size(clip.size.width, px(TITLE_BAR_HEIGHT));
-            let header = placed(Bounds::new(point(px(0.0), -hidden_top / 2.0), header_size));
-            let strip = Bounds::new(clip.origin, size(clip.size.width, title_height));
+            // Capsules a margin under the frame's top, their shadows not cut off at the
+            // text's top; else the contents centered on the strip that shows.
+            let margin = px(self.title.margin);
+            let (header_height, strip_height) = match capsuled {
+                true => (margin * 2.0 + px(self.title.height), text_top + margin),
+                false => (title_height, title_height),
+            };
+            let header =
+                placed(Bounds::new(Point::default(), size(clip.size.width, header_height)));
+            let strip = Bounds::new(clip.origin, size(clip.size.width, strip_height));
             headers.push(placed(strip).overflow_hidden().child(header.child(header_parts)));
             if id == selected {
                 let popups = div().absolute().inset_0().children(parts.popups);
@@ -743,6 +759,7 @@ impl Render for EditorView {
             .children(row_below_scrim)
             .children(scrim)
             .children(headers)
+            .children(self.render_window_buttons())
             .child(popups)
             .child(row_popups)
             .children(row_above_scrim)

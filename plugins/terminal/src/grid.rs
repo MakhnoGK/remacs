@@ -32,9 +32,11 @@ pub struct Overlay<'a> {
 pub fn rows<L: EventListener>(
     term: &Term<L>,
     overlay: &Overlay,
-) -> (Vec<ScreenRow>, Option<ScreenCursor>) {
+    above: usize,
+) -> (Vec<ScreenRow>, Vec<ScreenRow>, Option<ScreenCursor>) {
     let grid = term.grid();
     let offset = grid.display_offset() as i32;
+    let above = above.min(grid.history_size() - grid.display_offset()) as i32;
     let selection = term.selection.as_ref().and_then(|selection| selection.to_range(term));
     let colors = term.colors();
     // Matches are sorted and cells are visited in order, so one index walks them all.
@@ -57,51 +59,51 @@ pub fn rows<L: EventListener>(
             None
         }
     };
-    // A prompt of several lines is marked on its first only.
-    let mut marked = HashSet::new();
-    let rows = (0..grid.screen_lines() as i32)
-        .map(|row| {
-            let line = Line(row - offset);
-            let mut runs: Vec<CellRun> = Vec::new();
-            // A wide character is a run of its own, drawn over its two cells.
-            let mut joinable = false;
-            let mut prompt = None;
-            for column in 0..grid.columns() {
-                let point = Point::new(line, Column(column));
-                let cell = &grid[point];
-                if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-                {
-                    continue;
-                }
-                if prompt.is_none() && cell.extra.is_some() {
-                    prompt = cell.hyperlink().and_then(|link| prompt_id(link.uri()));
-                }
-                let highlight = highlight(point);
-                let mut face = CellFace { highlight, ..face(cell, colors) };
-                face.underline |= highlight == Some(CellHighlight::Link);
-                let cells = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
-                let character = if cell.flags.contains(Flags::HIDDEN) { ' ' } else { cell.c };
-                match runs.last_mut() {
-                    Some(run) if joinable && cells == 1 && run.face == face => {
-                        run.text.push(character);
-                        run.cells += 1;
-                    }
-                    _ => runs.push(CellRun { text: character.to_string(), cells, face }),
-                }
-                joinable = cells == 1;
-                if let Some(zero_width) = cell.zerowidth() {
-                    runs.last_mut().expect("a run was just added to").text.extend(zero_width);
-                }
+    let mut row_at = |row: i32, marked: &mut HashSet<_>| {
+        let line = Line(row - offset);
+        let mut runs: Vec<CellRun> = Vec::new();
+        // A wide character is a run of its own, drawn over its two cells.
+        let mut joinable = false;
+        let mut prompt = None;
+        for column in 0..grid.columns() {
+            let point = Point::new(line, Column(column));
+            let cell = &grid[point];
+            if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
             }
-            let prompt = prompt.filter(|&id| marked.insert(id));
-            ScreenRow {
-                runs,
-                mark: prompt.and_then(|id| overlay.commands.mark(id)),
-                prompt: prompt.is_some(),
+            if prompt.is_none() && cell.extra.is_some() {
+                prompt = cell.hyperlink().and_then(|link| prompt_id(link.uri()));
             }
-        })
-        .collect();
-    (rows, cursor(term, overlay.focused))
+            let highlight = highlight(point);
+            let mut face = CellFace { highlight, ..face(cell, colors) };
+            face.underline |= highlight == Some(CellHighlight::Link);
+            let cells = if cell.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+            let character = if cell.flags.contains(Flags::HIDDEN) { ' ' } else { cell.c };
+            match runs.last_mut() {
+                Some(run) if joinable && cells == 1 && run.face == face => {
+                    run.text.push(character);
+                    run.cells += 1;
+                }
+                _ => runs.push(CellRun { text: character.to_string(), cells, face }),
+            }
+            joinable = cells == 1;
+            if let Some(zero_width) = cell.zerowidth() {
+                runs.last_mut().expect("a run was just added to").text.extend(zero_width);
+            }
+        }
+        let prompt = prompt.filter(|&id| marked.insert(id));
+        ScreenRow {
+            runs,
+            mark: prompt.and_then(|id| overlay.commands.mark(id)),
+            prompt: prompt.is_some(),
+        }
+    };
+    // Top to bottom, as matches are walked. A prompt of several lines is marked on its first
+    // row in view only, those scrolled past apart.
+    let (mut past_marked, mut marked) = (HashSet::new(), HashSet::new());
+    let past = (-above..0).map(|row| row_at(row, &mut past_marked)).collect();
+    let rows = (0..grid.screen_lines() as i32).map(|row| row_at(row, &mut marked)).collect();
+    (past, rows, cursor(term, overlay.focused))
 }
 
 fn cursor<L: EventListener>(term: &Term<L>, focused: bool) -> Option<ScreenCursor> {

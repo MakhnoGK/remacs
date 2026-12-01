@@ -42,6 +42,7 @@ pub struct UiSettings {
     pub folds: FoldsSettings,
     pub prompts: PromptsSettings,
     pub swatches: SwatchesSettings,
+    pub title: TitleSettings,
     pub transitions: TransitionsSettings,
 }
 
@@ -127,6 +128,10 @@ impl Section for UiSettings {
             "diff.band-opacity": self.diff.band_opacity, 0..=60;
             "prompts.input-margin": self.prompts.input_margin, 0.0..=400.0;
             "swatches.thickness": self.swatches.thickness, 1.0..=6.0;
+            "title.margin": self.title.margin, 4.0..=32.0;
+            // Chips and toolbar buttons are 26 tall.
+            "title.height": self.title.height, 28.0..=48.0;
+            "title.text-gap": self.title.text_gap, 0.0..=32.0;
             "transitions.pane-duration": transitions.pane_duration, TRANSITION_DURATIONS;
             "transitions.pane-slide": transitions.pane_slide, TRANSITION_SLIDES;
             "transitions.prompt-duration": transitions.prompt_duration, TRANSITION_DURATIONS;

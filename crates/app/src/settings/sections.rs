@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{TextStrokes, WindowBackgroundAppearance};
+use gpui::{Pixels, Point, TextStrokes, WindowBackgroundAppearance, point, px};
 use remacs_theme::font::{self, CodeFont};
 use remacs_theme::{Appearance, DEFAULT, LIGHT, SYSTEM, cursor};
 use serde::Deserialize;
@@ -222,6 +222,17 @@ settings_sections! {
         pub completion: bool = true,
     }
 
+    /// The capsules over the window's top: macOS's window buttons, the title, chips and
+    /// toolbars; text and terminals scrolled past go on under them.
+    #[derive(Clone, Copy)]
+    pub struct TitleSettings {
+        /// Pixels from the window's top and sides to the capsules.
+        pub margin: f32 = 14.0,
+        pub height: f32 = 34.0,
+        /// Pixels from the capsules' bottom to the first line clear of them.
+        pub text_gap: f32 = 10.0,
+    }
+
     /// How the pane under the text, prompts and popups come and go: those by the text, and
     /// the cards over the bottom row, like the keys after a prefix.
     #[derive(Clone, Copy)]
@@ -420,6 +431,33 @@ pub enum DirectoryPosition {
     #[default]
     Above,
     Below,
+}
+
+// shortcut: macOS's window buttons as measured on macOS 27; read their frames once another
+// version draws them otherwise.
+const WINDOW_BUTTON: f32 = 14.0;
+const WINDOW_BUTTON_PITCH: f32 = 23.0;
+
+impl TitleSettings {
+    /// Where text and terminals start while nothing is scrolled past.
+    pub fn text_top(&self) -> f32 {
+        self.margin + self.height + self.text_gap
+    }
+
+    /// Around macOS's window buttons in their capsule, alike on every side.
+    fn button_padding(&self) -> f32 {
+        (self.height - WINDOW_BUTTON) / 2.0
+    }
+
+    /// The first window button's top left corner.
+    pub fn window_buttons(&self) -> Point<Pixels> {
+        let at = px(self.margin + self.button_padding());
+        point(at, at)
+    }
+
+    pub fn buttons_width(&self) -> f32 {
+        2.0 * WINDOW_BUTTON_PITCH + WINDOW_BUTTON + 2.0 * self.button_padding()
+    }
 }
 
 impl TransitionsSettings {

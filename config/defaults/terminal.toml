@@ -46,6 +46,10 @@ kitty-keyboard = true
 # they are killed: 0 to 60000.
 kill-timeout = 2000
 
+# Milliseconds after ⌘K (terminal-clear) in which what a waiting shell scrolls into the
+# scrollback, clearing the screen to draw its prompt again, is cleared too: 0 to 60000.
+clear-wait = 500
+
 # Keys remacs keeps while a terminal has the keys, in Emacs notation; a prefix keeps
 # every sequence it starts. ⌘ keys always stay with remacs.
 editor-keys = ["C-x", "M-x", "C-`", "M-<f12>"]

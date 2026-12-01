@@ -245,6 +245,13 @@ unsafe fn build_classes() {
                     accepts_first_mouse as extern "C" fn(&Object, Sel, id) -> BOOL,
                 );
 
+                // Only what the app drags by moves the window (`start_window_move`), not
+                // any click in the title bar's room over the view.
+                decl.add_method(
+                    sel!(mouseDownCanMoveWindow),
+                    mouse_down_can_move_window as extern "C" fn(&Object, Sel) -> BOOL,
+                );
+
                 decl.add_method(
                     sel!(characterIndexForPoint:),
                     character_index_for_point as extern "C" fn(&Object, Sel, NSPoint) -> u64,
@@ -449,11 +456,26 @@ impl MacWindowState {
                 let mut close_button_frame: CGRect = msg_send![close_button, frame];
                 let mut min_button_frame: CGRect = msg_send![min_button, frame];
                 let mut zoom_button_frame: CGRect = msg_send![zoom_button, frame];
+                let button_height = px(close_button_frame.size.height as f32);
+                // Buttons past the title bar's bottom are drawn but take no clicks there, so
+                // its views grow down to them; AppKit shrinks them back on layout, which
+                // every caller of this follows.
+                let titlebar_height =
+                    titlebar_height.max(traffic_light_position.y + button_height);
+                let titlebar_view: id = msg_send![close_button, superview];
+                let container: id = msg_send![titlebar_view, superview];
+                let mut container_frame: CGRect = msg_send![container, frame];
+                let grown = f64::from(titlebar_height) - container_frame.size.height;
+                if grown > 0.0 {
+                    container_frame.origin.y -= grown;
+                    container_frame.size.height += grown;
+                    let _: () = msg_send![container, setFrame: container_frame];
+                    let titlebar_frame = CGRect::new(&CGPoint::new(0.0, 0.0), &container_frame.size);
+                    let _: () = msg_send![titlebar_view, setFrame: titlebar_frame];
+                }
                 let mut origin = point(
                     traffic_light_position.x,
-                    titlebar_height
-                        - traffic_light_position.y
-                        - px(close_button_frame.size.height as f32),
+                    titlebar_height - traffic_light_position.y - button_height,
                 );
                 let button_spacing =
                     px((min_button_frame.origin.x - close_button_frame.origin.x) as f32);
@@ -1506,6 +1528,26 @@ impl PlatformWindow for MacWindow {
             .detach()
     }
 
+    /// Drags the window by the mouse-down being handled, as its title bar would; after the
+    /// handler returns, as the drag's loop sends window events of its own.
+    fn start_window_move(&self) {
+        let this = self.0.lock();
+        let window = this.native_window;
+        let event: id = unsafe { msg_send![window, currentEvent] };
+        if event.is_null() {
+            return;
+        }
+        let event: id = unsafe { msg_send![event, retain] };
+        this.executor
+            .spawn(async move {
+                unsafe {
+                    let _: () = msg_send![window, performWindowDragWithEvent: event];
+                    let _: () = msg_send![event, release];
+                }
+            })
+            .detach();
+    }
+
     fn titlebar_double_click(&self) {
         let this = self.0.lock();
         let window = this.native_window;
@@ -2343,6 +2385,10 @@ extern "C" fn view_did_change_effective_appearance(this: &Object, _: Sel) {
             state.lock().appearance_changed_callback = Some(callback);
         }
     }
+}
+
+extern "C" fn mouse_down_can_move_window(_: &Object, _: Sel) -> BOOL {
+    NO
 }
 
 extern "C" fn accepts_first_mouse(this: &Object, _: Sel, _: id) -> BOOL {

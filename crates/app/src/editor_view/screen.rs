@@ -7,8 +7,8 @@ use gpui::{
 use remacs_core::{PaneButton, ScreenButton, ScreenMouse, ScreenPointer, ScreenSize, Tabs};
 use remacs_theme::font;
 
+use super::EditorView;
 use super::text::cached_metrics;
-use super::{EditorView, TITLE_BAR_HEIGHT};
 use crate::key_input::to_modifiers;
 use crate::pane_view::render_button;
 use crate::screen_view::{Cell as ScreenCell, cell_at, render_screen, screen_size};
@@ -19,11 +19,7 @@ use crate::widgets::StyleExt;
 /// Around the window buffer's screen: its sides, and under it, over the hints and pill.
 const SCREEN_SIDE: f32 = 24.0;
 const SCREEN_BOTTOM: f32 = 64.0;
-/// Where chips in the title bar start, after the window's buttons.
-const HEADER_TABS_LEFT: f32 = 92.0;
-/// Where chips start in the title bar of a window clear of the frame's buttons.
-const HEADER_TABS_SIDE: f32 = 16.0;
-/// Kept clear of chips on the title bar's right, for the terminal's one button.
+/// Kept clear of chips on the header's right, for the terminal's one button.
 const HEADER_BUTTONS_WIDTH: f32 = 200.0;
 
 /// Where a screen's cells are drawn, to map the mouse to them.
@@ -65,16 +61,17 @@ pub(super) fn screen_button(button: MouseButton) -> ScreenButton {
     }
 }
 
-/// Where the window buffer's screen is drawn in a window laid out in `frame`, clear of the
-/// title bar, of the pane `reserved` under it and of the bottom row riding on the pane. One
+/// Where the window buffer's screen is drawn in a window laid out in `frame`, `top` clear
+/// of its top, of the pane `reserved` under it and of the bottom row riding on the pane. One
 /// that `fills` the window goes down to the margin its sides have: the bottom row then
 /// shows over it only for a while.
 pub(super) fn full_screen_bounds(
     frame: Size<Pixels>,
     reserved: Pixels,
+    top: f32,
     fills: bool,
 ) -> Bounds<Pixels> {
-    let origin = point(px(SCREEN_SIDE), px(TITLE_BAR_HEIGHT));
+    let origin = point(px(SCREEN_SIDE), px(top));
     let bottom = if fills { SCREEN_SIDE } else { SCREEN_BOTTOM };
     let height = frame.height - origin.y - px(bottom) - reserved;
     Bounds::new(origin, size(frame.width - px(2.0 * SCREEN_SIDE), height))
@@ -82,11 +79,14 @@ pub(super) fn full_screen_bounds(
 
 impl EditorView {
     /// The buffer named `name` drawn as a screen in `bounds` over `under`, taking the mouse
-    /// over it; `bounds` are within what is drawn at `offset` in the frame.
+    /// over it; `bounds` are within what is drawn at `offset` in the frame. Rows scrolled
+    /// past go on through `band` over its top, which the element reaches up over too.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_screen_in(
         &mut self,
         name: &str,
         bounds: Bounds<Pixels>,
+        band: Pixels,
         offset: Point<Pixels>,
         under: Hsla,
         window: &Window,
@@ -104,7 +104,11 @@ impl EditorView {
         let inset = point(px(padding.horizontal), px(padding.vertical));
         let room = |length: Pixels, inset: Pixels| (length - inset * 2.0).max(px(0.0));
         let (width, height) = (room(bounds.size.width, inset.x), room(bounds.size.height, inset.y));
-        let size = screen_size(width, height, cell);
+        let above = match band > px(0.0) {
+            true => ((band + inset.y) / cell.height).ceil() as usize,
+            false => 0,
+        };
+        let size = ScreenSize { above, ..screen_size(width, height, cell) };
         let screen = self.editor.screen(name, size)?;
         self.screen_drawn = true;
         let transition = self.transitions.popup();
@@ -114,12 +118,17 @@ impl EditorView {
         let origin = offset + bounds.origin + inset;
         let area = ScreenArea { buffer: name.to_owned(), origin, cell, size };
         let id = SharedString::from(format!("screen {name}"));
-        let screen = render_screen(screen, cell, inset, under, tip, cx);
+        let screen = render_screen(screen, cell, inset, band, under, tip, cx);
         let mut element = div().id(id).size_full().child(screen);
+        // Rows scrolled past over the top only show.
+        let top = origin.y - inset.y;
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
             let area = area.clone();
             let press = cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
+                if event.position.y < top {
+                    return;
+                }
                 window.focus(&view.focus_handle);
                 view.press_screen(area.clone(), event, cx);
             });
@@ -210,32 +219,22 @@ impl EditorView {
         }
     }
 
-    /// Chips on the left of the title bar and buttons on its right, for a screen.
+    /// Chips for the left of a screen's header and buttons for its right.
     pub(super) fn render_header_controls(
         &self,
         tabs: Option<Tabs>,
         buttons: Vec<PaneButton>,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if tabs.is_none() && buttons.is_empty() {
-            return None;
-        }
-        let clip = self.window_state.clip;
-        // Only the window in the top left corner has macOS's buttons in its title bar;
-        // elsewhere the desktop draws its own above the window.
-        let tabs_left = if cfg!(target_os = "macos") && clip.origin == Point::default() {
-            HEADER_TABS_LEFT
-        } else {
-            HEADER_TABS_SIDE
-        };
-        let room = f32::from(clip.size.width) - tabs_left - HEADER_BUTTONS_WIDTH;
-        let tabs = tabs.map(|tabs| render_tabs(tabs, room, cx).absolute().top(px(9.0)));
-        let buttons = buttons.into_iter().map(|button| render_button(button, cx));
-        let button_row = div().absolute().top(px(8.0)).right(px(14.0)).flex().gap(px(6.0)).ui();
-        let button_row = button_row.text_size(px(font::status_size())).children(buttons);
-        let controls = div().across().top_0().h(px(TITLE_BAR_HEIGHT));
-        let controls = controls.children(tabs.map(|tabs| tabs.left(px(tabs_left))));
-        Some(controls.child(button_row).into_any_element())
+    ) -> (Option<AnyElement>, Option<AnyElement>) {
+        let width = f32::from(self.window_state.clip.size.width);
+        let room = width - self.header_left() - HEADER_BUTTONS_WIDTH;
+        let tabs = tabs.map(|tabs| render_tabs(tabs, room, cx).into_any_element());
+        let buttons = (!buttons.is_empty()).then(|| {
+            let buttons = buttons.into_iter().map(|button| render_button(button, cx));
+            let row = div().flex().gap(px(6.0)).ui().text_size(px(font::status_size()));
+            row.children(buttons).into_any_element()
+        });
+        (tabs, buttons)
     }
 }
 
@@ -248,19 +247,19 @@ mod tests {
     }
 
     #[test]
-    fn full_screen_clears_the_title_bar_the_pane_and_the_row_over_it() {
-        let frame = size(px(800.0), px(600.0));
+    fn full_screen_clears_the_capsules_the_pane_and_the_row_over_it() {
+        let (frame, top) = (size(px(800.0), px(600.0)), 58.0);
         assert_eq!(
-            full_screen_bounds(frame, px(0.0), false),
-            bounds(SCREEN_SIDE, TITLE_BAR_HEIGHT, 752.0, 600.0 - TITLE_BAR_HEIGHT - SCREEN_BOTTOM)
+            full_screen_bounds(frame, px(0.0), top, false),
+            bounds(SCREEN_SIDE, top, 752.0, 600.0 - top - SCREEN_BOTTOM)
         );
         assert_eq!(
-            full_screen_bounds(frame, px(100.0), false).size.height,
-            px(600.0 - TITLE_BAR_HEIGHT - 100.0 - SCREEN_BOTTOM)
+            full_screen_bounds(frame, px(100.0), top, false).size.height,
+            px(600.0 - top - 100.0 - SCREEN_BOTTOM)
         );
         assert_eq!(
-            full_screen_bounds(frame, px(0.0), true).size.height,
-            px(600.0 - TITLE_BAR_HEIGHT - SCREEN_SIDE),
+            full_screen_bounds(frame, px(0.0), top, true).size.height,
+            px(600.0 - top - SCREEN_SIDE),
             "filling the window, under the bottom row"
         );
     }
@@ -276,7 +275,7 @@ mod tests {
                 height: px(16.0),
                 glyph: px(12.0),
             },
-            size: ScreenSize { columns: 10, rows: 5 },
+            size: ScreenSize { columns: 10, rows: 5, above: 0 },
         };
         let mouse = ScreenMouse::Press { button: screen_button(MouseButton::Left), clicks: 1 };
         let cell = |x: f32, y: f32| {

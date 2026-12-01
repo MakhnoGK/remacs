@@ -1,8 +1,9 @@
 //! The terminal commands.
 
+use std::time::Duration;
+
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::TermMode;
-use alacritty_terminal::vte::ansi::{ClearMode, Handler};
 use remacs_config::{config_dir, home};
 use remacs_core::{
     Candidate, CommandResult, Completions, Count, Editor, Prompt, filter_candidates,
@@ -205,13 +206,11 @@ pub fn paste_kill(editor: &mut Editor) -> CommandResult {
 /// Clears the scrollback and the screen; the shell, if waiting, draws its prompt again.
 pub fn clear(editor: &mut Editor) -> CommandResult {
     let id = current(editor).ok_or("No terminal")?;
+    let wait = Duration::from_millis(settings(editor).clear_wait);
     let session =
         find(editor, id).and_then(|terminal| terminal.session.as_ref()).ok_or("No terminal")?;
-    {
-        let mut term = session.screen.lock();
-        term.clear_screen(ClearMode::Saved);
-        term.scroll_display(Scroll::Bottom);
-    }
+    // The shell clears the screen to draw its prompt again, scrolling it into the scrollback.
+    session.clear_scrollback(wait);
     if session.is_idle() {
         session.write(*b"\x0c");
     }
