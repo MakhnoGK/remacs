@@ -13,10 +13,15 @@ use remacs_theme::{color, font, glass};
 use crate::editor_view::EditorView;
 use crate::table_view::clickable;
 use crate::tabs_view::{CHIP_HEIGHT, render_tabs};
-use crate::widgets::{StyleExt, kbd, key_caps, key_hint, segment, segmented, shadow, tone_color};
+use crate::widgets::{
+    KEY_CAP_HEIGHT, PILL_ITEM_RADIUS, StyleExt, kbd, key_caps, key_hint, segment, segmented,
+    shadow, tone_color,
+};
 
 /// Between the text and the pane.
 pub const PANE_GAP: f32 = 8.0;
+/// On each side of a button's label.
+const BUTTON_PADDING: f32 = 10.0;
 const TOOLBAR_HEIGHT: f32 = 44.0;
 const COLUMN_HEADER_HEIGHT: f32 = 30.0;
 const ROW_HEIGHT: f32 = 22.0;
@@ -154,17 +159,22 @@ fn separator() -> Div {
 }
 
 pub fn render_button(button: PaneButton, cx: &mut Context<EditorView>) -> Div {
+    // Its key caps round and as far from its end as from its top and bottom, inside its
+    // border.
+    let cap_inset = (CHIP_HEIGHT - KEY_CAP_HEIGHT) / 2.0 - 1.0;
+    let right = if button.keys.is_empty() { BUTTON_PADDING } else { cap_inset };
+    let caps = key_caps(button.keys).map(|cap| cap.rounded_full());
     let element = div()
         .row(6.0)
         .h(px(CHIP_HEIGHT))
-        .pl(px(8.0))
-        .pr(px(6.0))
-        .rounded_fill(7.0, glass::control())
+        .pl(px(BUTTON_PADDING))
+        .pr(px(right))
+        .rounded_fill(PILL_ITEM_RADIUS, glass::control())
         .bordered(glass::control_border())
         .text_color(rgb(color::fg_body()))
         .when(!button.enabled, |element| element.opacity(0.35))
         .child(button.label)
-        .children(key_caps(button.keys));
+        .children(caps);
     if button.enabled { clickable(element.cursor_pointer(), button.action, cx) } else { element }
 }
 

@@ -6,7 +6,7 @@ use super::{BANNER_HEIGHT, BANNER_TOP, between_sides, chip_frame, ref_chip};
 use crate::editor_view::EditorView;
 use crate::table_view::clickable;
 use crate::tabs_view::CHIP_HEIGHT;
-use crate::widgets::{StyleExt, icon, shadow, tone_color};
+use crate::widgets::{PILL_ITEM_RADIUS, StyleExt, icon, shadow, tone_color};
 
 /// What is in progress across the top: its name and refs, the step, the commit applied,
 /// how far the conflicts are, and the buttons to go on.
@@ -88,7 +88,7 @@ fn toolbar_button(button: ToolbarButton, cx: &mut Context<EditorView>) -> Div {
     div()
         .row(6.0)
         .bar(CHIP_HEIGHT, 10.0)
-        .rounded_fill(7.0, glass::control())
+        .rounded_fill(PILL_ITEM_RADIUS, glass::control())
         .bordered(glass::control_border())
         .shadow(vec![shadow(glass::shadow(0x99), 1.0, 2.0, 0.0)])
         .ui()

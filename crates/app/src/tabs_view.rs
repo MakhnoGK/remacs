@@ -10,7 +10,7 @@ use remacs_theme::{color, font, glass};
 use crate::assets::{CHEVRON_DOWN_ICON, PLUS_ICON};
 use crate::editor_view::EditorView;
 use crate::table_view::clickable;
-use crate::widgets::{PILL_ITEM_HEIGHT, StyleExt, svg_icon};
+use crate::widgets::{PILL_ITEM_HEIGHT, PILL_ITEM_RADIUS, StyleExt, svg_icon};
 
 /// Of chips and of toolbar buttons, which sit in pills.
 pub const CHIP_HEIGHT: f32 = PILL_ITEM_HEIGHT;
@@ -55,7 +55,7 @@ pub fn render_tabs(tabs: Tabs, width: f32, cx: &mut Context<EditorView>) -> Div 
         .flex_none()
         .justify_center()
         .size(px(CHIP_HEIGHT))
-        .rounded(px(7.0))
+        .rounded(px(PILL_ITEM_RADIUS))
         .bordered(glass::ink(0x2e))
         .border_dashed()
         .cursor_pointer()
@@ -78,7 +78,7 @@ fn chip(gap: f32, background: u32, border: u32) -> Div {
         .row(gap)
         .flex_none()
         .bar(CHIP_HEIGHT, 9.0)
-        .rounded_fill(7.0, background)
+        .rounded_fill(PILL_ITEM_RADIUS, background)
         .bordered(border)
         .cursor_pointer()
 }

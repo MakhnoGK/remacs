@@ -538,6 +538,9 @@ pub fn modified_dot() -> impl IntoElement {
 pub const PILL_ITEM_HEIGHT: f32 = 24.0;
 /// On each side of a pill item's content.
 pub const PILL_ITEM_PADDING: f32 = 8.0;
+/// Of chips and buttons, round as their pill and with corners concentric with its.
+pub const PILL_ITEM_RADIUS: f32 = PILL_ITEM_HEIGHT / 2.0;
+pub const KEY_CAP_HEIGHT: f32 = 20.0;
 
 /// A translucent floating bar as round as it is tall, over the window's top or bottom, like
 /// the title and the status pill: its items as far from its ends as from its top and bottom.
@@ -579,7 +582,7 @@ pub fn kbd(key: &str, selected: bool) -> Div {
     div()
         .row(0.0)
         .flex_none()
-        .bar(20.0, 6.0)
+        .bar(KEY_CAP_HEIGHT, 6.0)
         .rounded(px(5.0))
         .bg(background)
         .bordered(glass::control_border())
