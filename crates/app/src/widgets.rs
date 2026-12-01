@@ -534,22 +534,35 @@ pub fn modified_dot() -> impl IntoElement {
     div().flex_none().size(px(7.0)).rounded_full().bg(rgb(color::warning())).shadow(glow)
 }
 
-/// A translucent floating bar over the bottom of the window, like the status pill.
+/// Of what sits in a pill: its items, chips and buttons.
+pub const PILL_ITEM_HEIGHT: f32 = 24.0;
+/// On each side of a pill item's content.
+pub const PILL_ITEM_PADDING: f32 = 8.0;
+
+/// A translucent floating bar as round as it is tall, over the window's top or bottom, like
+/// the title and the status pill: its items as far from its ends as from its top and bottom.
 pub fn pill() -> Div {
-    pill_glass(9.0).row(2.0).p(px(3.0)).status_text(color::fg_faint())
-}
-
-/// A pill as round as it is `height` tall, over the window's top.
-pub fn capsule(height: f32) -> Div {
-    pill_glass(height / 2.0).row(6.0).flex_none().h(px(height))
-}
-
-fn pill_glass(radius: f32) -> Div {
+    let height = glass::capsule_height();
     div()
-        .rounded_fill(radius, glass::pill())
+        .row(2.0)
+        .h(px(height))
+        // Inside its border.
+        .p(px(pill_inset() - 1.0))
+        .rounded_fill(height / 2.0, glass::pill())
         .glass_blur(glass::PILL_BLUR, 1.0)
         .bordered(glass::pill_border())
         .shadow(vec![shadow(glass::shadow(0x59), 4.0, 14.0, 0.0)])
+        .status_text(color::fg_faint())
+}
+
+/// From a pill's edge to its items.
+pub fn pill_inset() -> f32 {
+    (glass::capsule_height() - PILL_ITEM_HEIGHT) / 2.0
+}
+
+/// An item of a pill, its children `gap` apart.
+pub fn pill_item(gap: f32) -> Div {
+    div().row(gap).bar(PILL_ITEM_HEIGHT, PILL_ITEM_PADDING)
 }
 
 pub fn pill_separator() -> Div {

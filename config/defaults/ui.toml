@@ -225,21 +225,24 @@ thickness = 3
 # Whether completions naming a color show it in place of their kind.
 completion = true
 
-[title]
-# The window has no title bar: macOS's window buttons, the window's title, a terminal's
-# chips and toolbars sit in capsules over its top, and text and terminals scrolled past go
-# on under them, faded. The title drags the window; a double click on it zooms it.
+[capsules]
+# Pills as round as they are tall, alike over the window's top and bottom. The window has
+# no title bar: macOS's window buttons, the window's title, a terminal's chips and
+# toolbars sit in capsules over its top, the echo area, the keys and the status over its
+# bottom, and text and terminals go on under them, faded. The title drags the window; a
+# double click on it zooms it.
 
-# Pixels from the window's top and sides to the capsules: 4 to 32.
+# Pixels from the window's top, sides and bottom to the capsules, and to the pane under
+# the text: 4 to 32.
 margin = 14
 
-# Pixels the capsules are tall: 28 to 48. macOS's window buttons, 14 across, sit in the
-# middle of theirs, as far from its ends as from its top and bottom; they move to a new
-# margin or height once Remacs starts again.
+# Pixels the capsules are tall: 28 to 48. What sits in one, 24 tall, is as far from its
+# ends as from its top and bottom, as macOS's window buttons, 14 across, are in theirs;
+# the buttons move to a new margin or height once Remacs starts again.
 height = 34
 
-# Pixels from the capsules' bottom down to the first line of text or of a terminal while
-# nothing is scrolled past: 0 to 32.
+# Pixels between the capsules and the text or terminal clear of them while nothing is
+# scrolled past: 0 to 32.
 text-gap = 10
 
 [transitions]

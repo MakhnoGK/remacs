@@ -36,12 +36,12 @@ use crate::highlights::Highlights;
 use crate::menu_bar;
 use crate::minibuffer_view::draws_input;
 use crate::opening::open;
-use crate::pane_view::{PANE_BOTTOM, PANE_GAP, PaneChrome};
+use crate::pane_view::{PANE_GAP, PaneChrome, pane_margin};
 use crate::popup_view::DocumentationScroll;
 use crate::settings::{
-    BottomSettings, DiffSettings, DocumentationSettings, FoldsSettings, GlassSettings,
-    KeyboardSettings, MouseSettings, ProblemsSettings, PromptsSettings, ReadSettings,
-    ScrollSettings, SelectionSettings, SwatchesSettings, TitleSettings, TransitionsSettings,
+    BottomSettings, CapsuleSettings, DiffSettings, DocumentationSettings, FoldsSettings,
+    GlassSettings, KeyboardSettings, MouseSettings, ProblemsSettings, PromptsSettings,
+    ReadSettings, ScrollSettings, SelectionSettings, SwatchesSettings, TransitionsSettings,
     UiSettings, ZoomSettings, read_settings, report,
 };
 use crate::smooth_scroll::{Glide, SmoothScroll};
@@ -52,8 +52,6 @@ use crate::widgets::{Scrolled, StyleExt, code_font_features};
 use screen::ScreenArea;
 use windows::{lay_out, render_dividers};
 
-/// Over the status pill; point stays above it.
-const FOOTER_FADE_HEIGHT: f32 = 56.0;
 const ROW_MARGIN: f32 = 8.0;
 const ROW_RADIUS: f32 = 6.0;
 /// While a message is open whole: Emacs's copy and quit keys.
@@ -150,7 +148,7 @@ pub struct EditorView {
     /// The first key not yet drawn, while `logs.toml` asks for `frame-latency`.
     key_pressed_at: Option<Instant>,
     bottom: BottomSettings,
-    title: TitleSettings,
+    capsules: CapsuleSettings,
     /// macOS's window buttons show in the frame's top left corner: not in full screen.
     frame_buttons: bool,
     transitions: TransitionsSettings,
@@ -396,7 +394,7 @@ impl EditorView {
             screen_drawn: false,
             key_pressed_at: None,
             bottom,
-            title: ui.title,
+            capsules: ui.capsules,
             frame_buttons: false,
             transitions: ui.transitions,
             surfaces: Surfaces::default(),
@@ -421,6 +419,11 @@ impl EditorView {
         view
     }
 
+    /// From the window's top and bottom to the text clear of the capsules there.
+    fn text_inset(&self) -> Pixels {
+        px(self.capsules.text_inset())
+    }
+
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus_handle
     }
@@ -441,7 +444,7 @@ impl EditorView {
         self.swatches = read.ui.swatches;
         self.selection = read.ui.selection;
         self.bottom = read.ui.bottom();
-        self.title = read.ui.title;
+        self.capsules = read.ui.capsules;
         self.transitions = read.ui.transitions;
         self.editor.message_log_mut().set_limit(self.bottom.echo.history);
         self.editor.set_settings(read.settings);
@@ -548,7 +551,7 @@ impl Render for EditorView {
         self.frame_buttons = cfg!(target_os = "macos") && !window.is_fullscreen();
         let shown_pane = self.editor.pane();
         let reserved =
-            px(shown_pane.as_ref().map_or(0.0, |pane| pane.height + PANE_BOTTOM + PANE_GAP));
+            px(shown_pane.as_ref().map_or(0.0, |pane| pane.height + pane_margin() + PANE_GAP));
         let frame_size = window.viewport_size();
         let layout = self.editor.layout().clone();
         let windows = layout.windows();
@@ -561,14 +564,15 @@ impl Render for EditorView {
         // Set as the window at the bottom right is drawn.
         self.side_beside = false;
         // Windows share what the pane and the bottom row leave.
-        let bottom = frame_size.height - reserved.max(px(FOOTER_FADE_HEIGHT));
+        let text_inset = self.text_inset();
+        let bottom = frame_size.height - reserved.max(text_inset);
         let area = Bounds::new(Point::default(), size(frame_size.width, bottom));
         let (mut areas, mut dividers) = (Vec::new(), Vec::new());
         lay_out(&layout, area, &mut areas, &mut dividers);
         let settings =
             self.editor.find_plugin_state::<WindowsSettings>().cloned().unwrap_or_default();
         let header_height = px(settings.header_height);
-        let text_top = px(self.title.text_top());
+        let text_top = text_inset;
         // The limits are of text: a window also has its title and line numbers.
         let min_height = px(self.text_font().line_height) * settings.min_lines as f32 + text_top;
         let metrics = self.metrics(window);
@@ -608,7 +612,7 @@ impl Render for EditorView {
             let below = window_area.bottom();
             let (clip_bottom, frame_bottom, reserved) = match at_bottom {
                 true => (frame_size.height, frame_size.height, reserved),
-                false => (below, below + px(FOOTER_FADE_HEIGHT), px(0.0)),
+                false => (below, below + text_inset, px(0.0)),
             };
             state.clip =
                 Bounds::from_corners(window_area.origin, point(window_area.right(), clip_bottom));
@@ -639,9 +643,9 @@ impl Render for EditorView {
             bodies.push(clipped.child(body.child(parts.body)));
             // Capsules a margin under the frame's top, their shadows not cut off at the
             // text's top; else the contents centered on the strip that shows.
-            let margin = px(self.title.margin);
+            let margin = px(self.capsules.margin);
             let (header_height, strip_height) = match capsuled {
-                true => (margin * 2.0 + px(self.title.height), text_top + margin),
+                true => (margin * 2.0 + px(self.capsules.height), text_top + margin),
                 false => (title_height, title_height),
             };
             let header =

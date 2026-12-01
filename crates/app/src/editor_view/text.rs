@@ -14,9 +14,7 @@ use remacs_theme::font::CodeFont;
 use remacs_theme::{color, cursor, font, glass};
 
 use super::selection::{region_columns, region_shape};
-use super::{
-    EditorView, FOOTER_FADE_HEIGHT, MeasuredFonts, Metrics, ROW_MARGIN, ROW_RADIUS, placed,
-};
+use super::{EditorView, MeasuredFonts, Metrics, ROW_MARGIN, ROW_RADIUS, placed};
 use crate::assets::{CHEVRON_DOWN_ICON, CHEVRON_ICON, EXECUTION_POINT_ICON, LOGPOINT_ICON};
 use crate::display_line::{DisplayLine, display_width, slice_line};
 use crate::highlights::{Highlights, combine, face_style, swatch_style};
@@ -387,10 +385,9 @@ impl EditorView {
         let (frame, reserved) = (self.window_state.frame.size, self.window_state.reserved);
         // Point stays above the footer fade; lines under it are drawn but not counted.
         let line_height = px(self.text_font().line_height);
-        let text_top = px(self.title.text_top());
-        let text_height = frame.height - text_top - reserved;
-        let clear_rows =
-            ((text_height - px(FOOTER_FADE_HEIGHT)) / line_height).floor().max(1.0) as usize;
+        let text_inset = self.text_inset();
+        let text_height = frame.height - text_inset - reserved;
+        let clear_rows = ((text_height - text_inset) / line_height).floor().max(1.0) as usize;
         let drawn_rows = (text_height / line_height).ceil() as usize;
         self.editor.viewport.set_height(clear_rows);
         // Without room above, the top fade is over the first line, which point keeps off.
@@ -488,8 +485,8 @@ impl EditorView {
         let top_fade_height = if faded_above { fade_room } else { line_height };
         let top_fade = (top > 0.0).then(|| edge_fade(Edge::Top, top_fade_height.into(), glass));
         let bottom_fade = (first_row + clear_rows < shown_lines.rows())
-            .then(|| edge_fade(Edge::Bottom, FOOTER_FADE_HEIGHT, glass));
-        let body = div().absolute().top(text_top - fade_room);
+            .then(|| edge_fade(Edge::Bottom, text_inset.into(), glass));
+        let body = div().absolute().top(text_inset - fade_room);
         let body = body.left(self.window_state.text_left).right_0();
         let body = body.bottom(reserved).overflow_hidden().child(rows);
         let body = body.children(top_fade).children(bottom_fade).into_any_element();

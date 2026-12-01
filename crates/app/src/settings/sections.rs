@@ -222,14 +222,15 @@ settings_sections! {
         pub completion: bool = true,
     }
 
-    /// The capsules over the window's top: macOS's window buttons, the title, chips and
-    /// toolbars; text and terminals scrolled past go on under them.
+    /// The capsules over the window's top and bottom: macOS's window buttons, the title,
+    /// chips and toolbars, the echo area, the keys and the status; text and terminals go on
+    /// under them.
     #[derive(Clone, Copy)]
-    pub struct TitleSettings {
-        /// Pixels from the window's top and sides to the capsules.
+    pub struct CapsuleSettings {
+        /// Pixels from the window's edges to the capsules, and to the pane.
         pub margin: f32 = 14.0,
         pub height: f32 = 34.0,
-        /// Pixels from the capsules' bottom to the first line clear of them.
+        /// Pixels between the capsules and the text clear of them.
         pub text_gap: f32 = 10.0,
     }
 
@@ -438,9 +439,9 @@ pub enum DirectoryPosition {
 const WINDOW_BUTTON: f32 = 14.0;
 const WINDOW_BUTTON_PITCH: f32 = 23.0;
 
-impl TitleSettings {
-    /// Where text and terminals start while nothing is scrolled past.
-    pub fn text_top(&self) -> f32 {
+impl CapsuleSettings {
+    /// From the window's top or bottom to where text clear of the capsules starts or ends.
+    pub fn text_inset(&self) -> f32 {
         self.margin + self.height + self.text_gap
     }
 

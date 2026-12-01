@@ -15,8 +15,7 @@ use remacs_frame::TEXT_CONFIGURED;
 use remacs_theme::{color, font, glass};
 
 use super::{
-    CLOSE_KEY, COPY_MESSAGE_KEY, EditorView, FOOTER_FADE_HEIGHT, Metrics, OpenMessage,
-    PromptSurface, ROW_MARGIN,
+    CLOSE_KEY, COPY_MESSAGE_KEY, EditorView, Metrics, OpenMessage, PromptSurface, ROW_MARGIN,
 };
 use crate::bottom_row::{
     CardKeys, FittedHints, Hints, PrefixKeys, echo_room, fit_hints, render_hints,
@@ -29,22 +28,19 @@ use crate::outline_view::{
     COMMIT_HEIGHT, OutlineScrolled, beside_height, fits_history, fitting_commits, fitting_rows,
     fitting_rows_in, render_outline, render_toolbar, row_height,
 };
-use crate::pane_view::{PANE_BOTTOM, PANE_GAP, PaneChrome, render_pane, screen_bounds};
+use crate::pane_view::{PANE_GAP, PaneChrome, pane_margin, render_pane, screen_bounds};
 use crate::popup_view::{Placement, PopupView, render_popup};
 use crate::preview_view::render_preview;
 use crate::settings::SpinnersSettings;
 use crate::spinner::{ring, shown_segments};
-use crate::tabs_view::CHIP_HEIGHT;
 use crate::transition::{Look, Retained, Side};
 use crate::widgets::{
-    PressExt, Scrolled, StyleExt, capsule, icon, modified_dot, over, pill, pill_separator,
+    PressExt, Scrolled, StyleExt, icon, modified_dot, over, pill, pill_item, pill_separator,
     tone_color,
 };
 
 /// Per mode; one popup shows a handful.
 const MAX_HIGHLIGHTED_SNIPPETS: usize = 64;
-/// On each side of the title in its capsule.
-const TITLE_PADDING: f32 = 14.0;
 /// Between capsules side by side.
 const CAPSULE_GAP: f32 = 8.0;
 
@@ -105,7 +101,7 @@ impl EditorView {
                 if row < 0.0 {
                     return None;
                 }
-                let line_top = origin.y + px(self.title.text_top()) + line_height * row;
+                let line_top = origin.y + self.text_inset() + line_height * row;
                 if line_top >= window_bottom {
                     return None;
                 }
@@ -121,7 +117,7 @@ impl EditorView {
                     anchor_left,
                     line_top,
                     line_bottom: line_top + line_height,
-                    area_top: px(self.title.text_top()),
+                    area_top: self.text_inset(),
                     window_width: frame_size.width,
                     window_height: frame_size.height,
                 };
@@ -212,8 +208,8 @@ impl EditorView {
     }
 
     /// A window's header: `tabs` on its left, else its title in the middle, `toolbar` on its
-    /// right; `capsuled` at the frame's top, each in a capsule that drags the frame where no
-    /// chip or button takes the click.
+    /// right; `capsuled` at the frame's top, each in a pill as the status is at its bottom,
+    /// which drags the frame where no chip or button takes the click.
     pub(super) fn render_header(
         &self,
         tabs: Option<AnyElement>,
@@ -221,18 +217,16 @@ impl EditorView {
         split: bool,
         capsuled: bool,
     ) -> Div {
-        let title = self.title;
-        let in_capsule = |inner: Div, padding: f32| match capsuled {
-            true => drags_window(capsule(title.height).px(px(padding)).child(inner)),
+        let in_pill = |inner: Div| match capsuled {
+            true => drags_window(pill().flex_none().child(inner)),
             false => inner,
         };
-        let chips_padding = (title.height - CHIP_HEIGHT) / 2.0;
-        let chips = |chips: AnyElement| in_capsule(div().flex().child(chips), chips_padding);
+        let chips = |chips: AnyElement| in_pill(div().flex().child(chips));
         let side = || div().absolute().top_0().bottom_0().flex().items_center();
         let name = (tabs.is_none()).then(|| self.render_title(split)).flatten().map(|name| {
-            let name = in_capsule(name, TITLE_PADDING);
-            div().absolute().inset_0().flex().items_center().justify_center().child(name)
+            div().absolute().inset_0().flex().items_center().justify_center().child(in_pill(name))
         });
+        let margin = px(self.capsules.margin);
         div()
             .absolute()
             .inset_0()
@@ -240,7 +234,7 @@ impl EditorView {
             .text_size(px(font::ui_size()))
             .children(name)
             .children(tabs.map(|tabs| side().left(px(self.header_left())).child(chips(tabs))))
-            .children(toolbar.map(|bar| side().right(px(title.margin)).child(chips(bar))))
+            .children(toolbar.map(|bar| side().right(margin).child(chips(bar))))
     }
 
     /// The window buffer's name; with other windows, its own name, bright only in the
@@ -251,7 +245,7 @@ impl EditorView {
             return None;
         }
         let name = self.editor.shown_name(self.editor.window_buffer());
-        let title = div().row(6.0);
+        let title = pill_item(6.0).ui().text(font::ui_size(), color::fg_main());
         if split {
             let name = div().fg(color::fg_dim()).child(name);
             return Some(title.child(name.when(self.drawing_selected(), |name| {
@@ -265,16 +259,17 @@ impl EditorView {
     /// Where a window's header starts its chips: past macOS's window buttons in the frame's
     /// top left corner.
     pub(super) fn header_left(&self) -> f32 {
-        let title = self.title;
+        let capsules = self.capsules;
         let cornered = self.frame_buttons && self.window_state.clip.origin == Point::default();
-        title.margin + if cornered { title.buttons_width() + CAPSULE_GAP } else { 0.0 }
+        capsules.margin + if cornered { capsules.buttons_width() + CAPSULE_GAP } else { 0.0 }
     }
 
-    /// The capsule macOS's window buttons sit in, dragging the frame around them.
+    /// The pill macOS's window buttons sit in, dragging the frame around them.
     pub(super) fn render_window_buttons(&self) -> Option<Div> {
-        let title = self.title;
-        let capsule = capsule(title.height).absolute().left(px(title.margin)).top(px(title.margin));
-        self.frame_buttons.then(|| drags_window(capsule.w(px(title.buttons_width()))))
+        let capsules = self.capsules;
+        let margin = px(capsules.margin);
+        let buttons = pill().absolute().left(margin).top(margin).w(px(capsules.buttons_width()));
+        self.frame_buttons.then(|| drags_window(buttons))
     }
 
     /// The window buffer's outline in the rows that fit `height`, the viewport set to them.
@@ -411,10 +406,11 @@ impl EditorView {
             || self.editor.message().is_some()
             || !self.editor.pending_keys().is_empty();
         let transition = self.transitions.popup().coming_from(Side::Below);
+        let zone_height = self.text_inset();
         let reveal = &mut self.surfaces.row;
         reveal.update(shown.then_some(()), Instant::now(), transition.duration);
         // Takes no click from the screen under it, only whether the mouse is there.
-        let zone = div().id("bottom-row-zone").across().bottom_0().h(px(FOOTER_FADE_HEIGHT));
+        let zone = div().id("bottom-row-zone").across().bottom_0().h(zone_height);
         let zone = zone.on_hover(cx.listener(|view, hovered: &bool, _, cx| {
             view.row_hovered = *hovered;
             cx.notify();
@@ -477,7 +473,7 @@ impl EditorView {
     /// is gone.
     pub(super) fn pane_lift(&self) -> Option<(Pixels, Look)> {
         let shown = self.surfaces.pane.shown(self.transitions.pane())?;
-        let lift = px(shown.content.0.height + PANE_BOTTOM + PANE_GAP);
+        let lift = px(shown.content.0.height + pane_margin() + PANE_GAP);
         Some((lift, shown.look))
     }
 

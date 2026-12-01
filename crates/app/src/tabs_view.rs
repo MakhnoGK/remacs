@@ -10,10 +10,10 @@ use remacs_theme::{color, font, glass};
 use crate::assets::{CHEVRON_DOWN_ICON, PLUS_ICON};
 use crate::editor_view::EditorView;
 use crate::table_view::clickable;
-use crate::widgets::{StyleExt, svg_icon};
+use crate::widgets::{PILL_ITEM_HEIGHT, StyleExt, svg_icon};
 
-/// Of chips and of toolbar buttons.
-pub const CHIP_HEIGHT: f32 = 26.0;
+/// Of chips and of toolbar buttons, which sit in pills.
+pub const CHIP_HEIGHT: f32 = PILL_ITEM_HEIGHT;
 const GAP: f32 = 6.0;
 /// Of a chip's padding, border and dots, beside its label's characters.
 const CHIP_CHROME: f32 = 40.0;

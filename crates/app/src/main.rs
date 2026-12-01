@@ -173,7 +173,7 @@ fn main() -> ExitCode {
                 // Not drawn; macOS shows it in Mission Control and the Window menu.
                 title: Some("Remacs".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(ui.title.window_buttons()),
+                traffic_light_position: Some(ui.capsules.window_buttons()),
             }),
             // Blurred by the radius in the settings, not by the system's fixed material.
             window_background: ui.glass.window_background(),

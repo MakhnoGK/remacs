@@ -130,7 +130,7 @@ impl EditorView {
         let (frame_size, reserved) = (self.window_state.frame.size, self.window_state.reserved);
         // Tables and outlines are laid out in the window from where text starts down to the
         // pane, leaving under them room for the bottom row, which rides on the pane.
-        let rows_top = px(self.title.text_top());
+        let rows_top = self.text_inset();
         let rows_area_height = frame_size.height - reserved - rows_top;
         let rows_area =
             Bounds::new(point(px(0.0), rows_top), size(frame_size.width, rows_area_height));
@@ -156,8 +156,8 @@ impl EditorView {
             _ if showing_screen => {
                 let controls = self.editor.text_controls().unwrap_or_default();
                 (tabs, toolbar) = self.render_header_controls(controls.tabs, controls.buttons, cx);
-                let top = self.title.text_top();
-                let bounds = full_screen_bounds(frame_size, reserved, top, self.screen_fills);
+                let inset = f32::from(self.text_inset());
+                let bounds = full_screen_bounds(frame_size, reserved, inset, self.screen_fills);
                 let body = match screen_owners.get(&window_name) {
                     Some(&owner) if owner != self.editor.displayed_window() => {
                         Some(placed(bounds).child(render_shown_elsewhere(owner, cx)))

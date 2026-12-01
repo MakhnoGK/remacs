@@ -10,11 +10,15 @@ Status: accepted, 2026-12-01
   and a toolbar on the right. With windows side by side each at the frame's top has its
   own; a window under another keeps its strip naming it (`header-height`).
 - **Sized from macOS's buttons.** Its buttons, 14 across and 23 apart, sit in the middle
-  of their capsule, as far from its ends as from its top and bottom: `title.height`
-  (`ui.toml`, 34) less 14, halved, on every side. `title.margin` (14) is from the
-  window's top and sides; text starts `title.text-gap` (10) under the capsules while
-  nothing is scrolled past. In full screen the buttons' capsule goes and the chips take
-  its place.
+  of their capsule, as far from its ends as from its top and bottom: `capsules.height`
+  (`ui.toml`, 34) less 14, halved, on every side. In full screen the buttons' capsule
+  goes and the chips take its place.
+- **One pill, top and bottom.** The bottom row's pills (the echo area, the keys, the
+  status) are the same capsules: as tall, as round, their items (24 tall, as chips and
+  toolbar buttons are) as far from their ends as from their top and bottom, and
+  `capsules.margin` (14) from the window's edges, as the pane under the text is. Text
+  ends `capsules.text-gap` (10) over the bottom row as it starts that far under the
+  title, while nothing is scrolled past.
 - **Text goes on under the capsules.** Lines scrolled past are drawn up to the window's
   edge, faded over that room (ADR 0038), and point needs no top margin: the first line
   clear of the capsules is where text starts. A click on a line there puts point on it,
@@ -39,6 +43,5 @@ Status: accepted, 2026-12-01
 
 ## Later
 
-- The status pill and the echo area take the same margin and height, and full roundness.
 - Chat, outlines and tables keep starting under the capsules, without lines scrolled past
   over them.

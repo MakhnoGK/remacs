@@ -12,14 +12,11 @@ use remacs_theme::{color, font, glass};
 
 use crate::editor_view::EditorView;
 use crate::table_view::clickable;
-use crate::tabs_view::render_tabs;
+use crate::tabs_view::{CHIP_HEIGHT, render_tabs};
 use crate::widgets::{StyleExt, kbd, key_caps, key_hint, segment, segmented, shadow, tone_color};
 
-/// Where the pane's bottom is over the window's; the bottom row rides on its top.
-pub const PANE_BOTTOM: f32 = 14.0;
 /// Between the text and the pane.
 pub const PANE_GAP: f32 = 8.0;
-const PANE_SIDE: f32 = 16.0;
 const TOOLBAR_HEIGHT: f32 = 44.0;
 const COLUMN_HEADER_HEIGHT: f32 = 30.0;
 const ROW_HEIGHT: f32 = 22.0;
@@ -42,11 +39,17 @@ pub struct PaneChrome {
     pub window_width: Pixels,
 }
 
+/// Where the pane's sides and bottom are, from the window's, as the capsules'; the bottom
+/// row rides on its top.
+pub fn pane_margin() -> f32 {
+    glass::capsule_margin()
+}
+
 /// Where a screen in a pane `height` tall is drawn in a window of `window`.
 pub fn screen_bounds(window: Size<Pixels>, height: f32) -> Bounds<Pixels> {
     let top =
-        window.height - px(PANE_BOTTOM + height) + px(1.0 + TOOLBAR_HEIGHT + 1.0 + SCREEN_TOP);
-    let left = px(PANE_SIDE + 1.0 + SCREEN_SIDE);
+        window.height - px(pane_margin() + height) + px(1.0 + TOOLBAR_HEIGHT + 1.0 + SCREEN_TOP);
+    let left = px(pane_margin() + 1.0 + SCREEN_SIDE);
     let inner_height = px(height - 2.0 - TOOLBAR_HEIGHT - 1.0 - SCREEN_TOP - SCREEN_BOTTOM);
     Bounds::new(point(left, top), size(window.width - left * 2.0, inner_height))
 }
@@ -77,9 +80,9 @@ pub fn render_pane(
     let ring = shadow(color::accent() << 8 | 0x14, 0.0, 0.0, 3.0);
     div()
         .absolute()
-        .left(px(PANE_SIDE))
-        .right(px(PANE_SIDE))
-        .bottom(px(PANE_BOTTOM))
+        .left(px(pane_margin()))
+        .right(px(pane_margin()))
+        .bottom(px(pane_margin()))
         .h(px(pane.height))
         .column()
         .rounded_fill(12.0, glass::pane())
@@ -110,7 +113,8 @@ fn render_toolbar(pane: &Pane, chrome: &PaneChrome, cx: &mut Context<EditorView>
     let toolbar = match pane.tabs.as_ref() {
         Some(tabs) => {
             let switch = if chrome.switch.is_empty() { 0.0 } else { SWITCH_WIDTH };
-            let room = f32::from(chrome.window_width) - 2.0 * PANE_SIDE - switch - TOOLBAR_RIGHT;
+            let room =
+                f32::from(chrome.window_width) - 2.0 * pane_margin() - switch - TOOLBAR_RIGHT;
             toolbar.child(render_tabs(tabs.clone(), room, cx)).child(div().flex_1())
         }
         None => toolbar
@@ -152,7 +156,7 @@ fn separator() -> Div {
 pub fn render_button(button: PaneButton, cx: &mut Context<EditorView>) -> Div {
     let element = div()
         .row(6.0)
-        .h(px(28.0))
+        .h(px(CHIP_HEIGHT))
         .pl(px(8.0))
         .pr(px(6.0))
         .rounded_fill(7.0, glass::control())

@@ -16,9 +16,10 @@ use crate::tabs_view::render_tabs;
 use crate::text_zoom::TextZoom;
 use crate::widgets::StyleExt;
 
-/// Around the window buffer's screen: its sides, and under it, over the hints and pill.
+/// Around the window buffer's screen: its sides, and under it, more than the text keeps
+/// clear of the capsules.
 const SCREEN_SIDE: f32 = 24.0;
-const SCREEN_BOTTOM: f32 = 64.0;
+const SCREEN_BOTTOM_GAP: f32 = 8.0;
 /// Kept clear of chips on the header's right, for the terminal's one button.
 const HEADER_BUTTONS_WIDTH: f32 = 200.0;
 
@@ -61,18 +62,18 @@ pub(super) fn screen_button(button: MouseButton) -> ScreenButton {
     }
 }
 
-/// Where the window buffer's screen is drawn in a window laid out in `frame`, `top` clear
-/// of its top, of the pane `reserved` under it and of the bottom row riding on the pane. One
-/// that `fills` the window goes down to the margin its sides have: the bottom row then
-/// shows over it only for a while.
+/// Where the window buffer's screen is drawn in a window laid out in `frame`, the capsules'
+/// `text_inset` clear of its top, of the pane `reserved` under it and of the bottom row
+/// riding on the pane. One that `fills` the window goes down to the margin its sides have:
+/// the bottom row then shows over it only for a while.
 pub(super) fn full_screen_bounds(
     frame: Size<Pixels>,
     reserved: Pixels,
-    top: f32,
+    text_inset: f32,
     fills: bool,
 ) -> Bounds<Pixels> {
-    let origin = point(px(SCREEN_SIDE), px(top));
-    let bottom = if fills { SCREEN_SIDE } else { SCREEN_BOTTOM };
+    let origin = point(px(SCREEN_SIDE), px(text_inset));
+    let bottom = if fills { SCREEN_SIDE } else { text_inset + SCREEN_BOTTOM_GAP };
     let height = frame.height - origin.y - px(bottom) - reserved;
     Bounds::new(origin, size(frame.width - px(2.0 * SCREEN_SIDE), height))
 }
@@ -249,13 +250,14 @@ mod tests {
     #[test]
     fn full_screen_clears_the_capsules_the_pane_and_the_row_over_it() {
         let (frame, top) = (size(px(800.0), px(600.0)), 58.0);
+        let bottom = top + SCREEN_BOTTOM_GAP;
         assert_eq!(
             full_screen_bounds(frame, px(0.0), top, false),
-            bounds(SCREEN_SIDE, top, 752.0, 600.0 - top - SCREEN_BOTTOM)
+            bounds(SCREEN_SIDE, top, 752.0, 600.0 - top - bottom)
         );
         assert_eq!(
             full_screen_bounds(frame, px(100.0), top, false).size.height,
-            px(600.0 - top - 100.0 - SCREEN_BOTTOM)
+            px(600.0 - top - 100.0 - bottom)
         );
         assert_eq!(
             full_screen_bounds(frame, px(0.0), top, true).size.height,
