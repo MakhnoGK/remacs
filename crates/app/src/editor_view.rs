@@ -48,7 +48,7 @@ use crate::smooth_scroll::{Glide, SmoothScroll};
 use crate::table_view::SIDE_ROOM;
 use crate::text_zoom::TextZoom;
 use crate::transition::Retained;
-use crate::widgets::{Scrolled, StyleExt, code_font_features};
+use crate::widgets::{PILL_SHADOW_REACH, Scrolled, StyleExt, code_font_features};
 use screen::ScreenArea;
 use windows::{lay_out, render_dividers};
 
@@ -641,11 +641,12 @@ impl Render for EditorView {
             });
             let clipped = placed(clip).overflow_hidden().capture_any_mouse_down(select);
             bodies.push(clipped.child(body.child(parts.body)));
-            // Capsules a margin under the frame's top, their shadows not cut off at the
-            // text's top; else the contents centered on the strip that shows.
+            // Capsules a margin under the frame's top, their shadows not cut off; else the
+            // contents centered on the strip that shows.
             let margin = px(self.capsules.margin);
+            let capsule_bottom = margin + px(self.capsules.height);
             let (header_height, strip_height) = match capsuled {
-                true => (margin * 2.0 + px(self.capsules.height), text_top + margin),
+                true => (capsule_bottom + margin, capsule_bottom + px(PILL_SHADOW_REACH)),
                 false => (title_height, title_height),
             };
             let header =

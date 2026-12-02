@@ -541,6 +541,10 @@ pub const PILL_ITEM_PADDING: f32 = 8.0;
 /// Of chips and buttons, round as their pill and with corners concentric with its.
 pub const PILL_ITEM_RADIUS: f32 = PILL_ITEM_HEIGHT / 2.0;
 pub const KEY_CAP_HEIGHT: f32 = 20.0;
+const PILL_SHADOW_OFFSET: f32 = 4.0;
+const PILL_SHADOW_BLUR: f32 = 14.0;
+/// How far under a pill its shadow shows: gpui draws one out to three blur radii.
+pub const PILL_SHADOW_REACH: f32 = PILL_SHADOW_OFFSET + 3.0 * PILL_SHADOW_BLUR;
 
 /// A translucent floating bar as round as it is tall, over the window's top or bottom, like
 /// the title and the status pill: its items as far from its ends as from its top and bottom.
@@ -554,7 +558,7 @@ pub fn pill() -> Div {
         .rounded_fill(height / 2.0, glass::pill())
         .glass_blur(glass::PILL_BLUR, 1.0)
         .bordered(glass::pill_border())
-        .shadow(vec![shadow(glass::shadow(0x59), 4.0, 14.0, 0.0)])
+        .shadow(vec![shadow(glass::shadow(0x59), PILL_SHADOW_OFFSET, PILL_SHADOW_BLUR, 0.0)])
         .status_text(color::fg_faint())
 }
 
