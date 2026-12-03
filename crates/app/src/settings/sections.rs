@@ -81,6 +81,9 @@ settings_sections! {
         pub height: CursorHeight = CursorHeight::default(),
         /// Pixels, of the block's corners in text, tables, prompts and terminals.
         pub radius: f32 = cursor::DEFAULT_RADIUS,
+        /// Milliseconds the text's cursor is shown, then hidden, while the window has the
+        /// keys; 0 keeps it shown.
+        pub blink: u64 = 500,
     }
 
     /// How the region is drawn in text.
@@ -392,6 +395,12 @@ pub struct BottomSettings {
 impl EchoSettings {
     pub fn hide_after(&self) -> Option<Duration> {
         (self.hide_after > 0).then(|| Duration::from_millis(self.hide_after))
+    }
+}
+
+impl CursorSettings {
+    pub fn blink(&self) -> Option<Duration> {
+        (self.blink > 0).then(|| Duration::from_millis(self.blink))
     }
 }
 

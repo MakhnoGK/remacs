@@ -268,6 +268,7 @@ impl EditorView {
         }
         frame::act(requests, self.window_handle, cx);
         self.window_state.scrolled_sideways = false;
+        self.cursor_blink.restart();
         self.track_prefix(cx);
         self.schedule_refresh(cx);
         cx.notify();

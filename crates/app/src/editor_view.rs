@@ -1,3 +1,4 @@
+mod blink;
 mod chrome;
 mod input;
 mod mouse;
@@ -49,6 +50,7 @@ use crate::table_view::SIDE_ROOM;
 use crate::text_zoom::TextZoom;
 use crate::transition::Retained;
 use crate::widgets::{PILL_SHADOW_REACH, Scrolled, StyleExt, code_font_features};
+use blink::CursorBlink;
 use screen::ScreenArea;
 use windows::{lay_out, render_dividers};
 
@@ -164,6 +166,7 @@ pub struct EditorView {
     prefix_timer: Option<Task<()>>,
     /// When the status's work is next drawn: a ring turning, or work due to show.
     spinner_timer: Option<(Instant, Task<()>)>,
+    cursor_blink: CursorBlink,
     window_handle: AnyWindowHandle,
     _activation: Subscription,
     _appearance: Subscription,
@@ -332,7 +335,10 @@ impl EditorView {
         })
         .detach();
         // Another app may have changed the clipboard while this window was in the background.
-        let activation = cx.observe_window_activation(window, |_, window, cx| {
+        let activation = cx.observe_window_activation(window, |view, window, cx| {
+            // The cursor stops blinking, shown, or starts again.
+            view.cursor_blink.restart();
+            cx.notify();
             if window.is_window_active() {
                 // KWin offers the clipboard only after the window has the keyboard.
                 cx.spawn(async move |view, cx| {
@@ -404,6 +410,7 @@ impl EditorView {
             prefix_since: None,
             prefix_timer: None,
             spinner_timer: None,
+            cursor_blink: CursorBlink::new(ui.cursor.blink()),
             window_handle: window.window_handle(),
             _activation: activation,
             _appearance: appearance,
@@ -443,6 +450,7 @@ impl EditorView {
         self.prompts = read.ui.prompts;
         self.swatches = read.ui.swatches;
         self.selection = read.ui.selection;
+        self.cursor_blink.set_period(read.ui.cursor.blink());
         self.bottom = read.ui.bottom();
         self.capsules = read.ui.capsules;
         self.transitions = read.ui.transitions;
@@ -549,6 +557,7 @@ impl Render for EditorView {
         }
         self.follow_selection();
         self.frame_buttons = cfg!(target_os = "macos") && !window.is_fullscreen();
+        self.blink_cursor(window.is_window_active(), cx);
         let shown_pane = self.editor.pane();
         let reserved =
             px(shown_pane.as_ref().map_or(0.0, |pane| pane.height + pane_margin() + PANE_GAP));

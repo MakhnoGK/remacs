@@ -191,8 +191,13 @@ impl EditorView {
                 let left = metrics.char_width * column as f32;
                 // Hollow too while the pane has the keys, as the terminal's is while it has not.
                 let block = if selected && !self.editor.pane_focused() {
-                    cursor_cells.push((cell.clone(), cursor_text_style()));
-                    block_cursor()
+                    if !self.cursor_blink.shown {
+                        // Still placed: an input method's candidates follow it.
+                        div()
+                    } else {
+                        cursor_cells.push((cell.clone(), cursor_text_style()));
+                        block_cursor()
+                    }
                 } else {
                     hollow_cursor()
                 };

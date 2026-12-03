@@ -91,6 +91,10 @@ blur = 60
 height = "line"
 # Pixels the block's corners are rounded by, in text, tables, prompts and terminals: 0 to 4.
 radius = 1
+# Milliseconds the cursor in text is shown, then as long hidden, while the window has the
+# keys; it shows again at once at each key and wherever point moves. 0 to 5000; 0 keeps it
+# shown. Prompts and terminals keep theirs steady.
+blink = 500
 
 [selection]
 # Pixels the region's corners are rounded by in text, its inside corners curved by as

@@ -98,6 +98,8 @@ impl Section for UiSettings {
             "zoom.wheel-step": zoom.wheel_step, 10.0..=1000.0;
             // Past half a narrow font's character the block is a pill.
             "cursor.radius": self.cursor.radius, 0.0..=4.0;
+            // 0 keeps it shown.
+            "cursor.blink": self.cursor.blink, 0..=5000;
             // Past half a row's height the ends are round.
             "selection.radius": self.selection.radius, 0.0..=12.0;
             "selection.opacity": self.selection.opacity, 0.0..=1.0;
