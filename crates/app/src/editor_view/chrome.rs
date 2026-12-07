@@ -29,7 +29,7 @@ use crate::outline_view::{
     fitting_rows_in, render_outline, render_toolbar, row_height,
 };
 use crate::pane_view::{PANE_GAP, PaneChrome, pane_margin, render_pane, screen_bounds};
-use crate::popup_view::{Placement, PopupView, render_popup};
+use crate::popup_view::{Placement, PopupView, Taken, placement_order, render_popup};
 use crate::preview_view::render_preview;
 use crate::settings::SpinnersSettings;
 use crate::spinner::{ring, shown_segments};
@@ -90,8 +90,12 @@ impl EditorView {
             notes_max_height: px(self.problems.max_height),
             completion_swatches: self.swatches.completion,
         };
-        let shown = self.surfaces.popups.iter().filter_map(|retained| retained.shown(transition));
+        let mut shown: Vec<_> =
+            self.surfaces.popups.iter().filter_map(|retained| retained.shown(transition)).collect();
+        shown.sort_by_key(|shown| placement_order(shown.content));
+        let mut taken: HashMap<usize, Taken> = HashMap::new();
         shown
+            .into_iter()
             .filter_map(|shown| {
                 let popup = shown.content;
                 let buffer = self.editor.window_buffer();
@@ -113,15 +117,18 @@ impl EditorView {
                 let column = column as f32 - self.window_state.sideways.shown();
                 let anchor_left = origin.x + self.window_state.text_left + px(ROW_MARGIN);
                 let anchor_left = anchor_left + gutter_width + metrics.char_width * column.max(0.0);
-                let placement = Placement {
+                let mut placement = Placement {
                     anchor_left,
                     line_top,
                     line_bottom: line_top + line_height,
                     area_top: self.text_inset(),
                     window_width: frame_size.width,
                     window_height: frame_size.height,
+                    taken: taken.get(&line).copied().unwrap_or_default(),
                 };
-                Some(shown.look.apply(render_popup(popup, placement, &view)))
+                let element = render_popup(popup, &mut placement, &view);
+                taken.insert(line, placement.taken);
+                Some(shown.look.apply(element))
             })
             .collect()
     }

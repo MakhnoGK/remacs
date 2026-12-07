@@ -14,6 +14,10 @@ use crate::minibuffer_view::{matches_in, secondary_color};
 use crate::outline_view::{chip_frame, lift_selected};
 use crate::widgets::{StyleExt, glass_surface, hsla, icon, key_hint};
 
+mod placement;
+
+pub use placement::{Placement, Taken};
+
 const LIST_WIDTH: f32 = 440.0;
 /// Of documentation beside the list, which grows wider with its code.
 const DOCUMENTATION_WIDTH: f32 = 360.0;
@@ -38,6 +42,13 @@ const LABEL_INSET: f32 = 1.0 + LIST_PADDING + ROW_PADDING + BADGE_SIZE + BADGE_G
 const HOVER_WIDTH: f32 = 520.0;
 const HOVER_PADDING: f32 = 16.0;
 const HOVER_SIGNATURE_PADDING_X: f32 = 12.0;
+const SIGNATURE_PADDING_Y: f32 = 8.0;
+const HOVER_PADDING_TOP: f32 = 14.0;
+const HOVER_PADDING_BOTTOM: f32 = 12.0;
+const HOVER_GAP: f32 = 10.0;
+const HINTS_PADDING_TOP: f32 = 10.0;
+/// Of `render_hints`: its padding, its border and the key caps.
+const HINTS_HEIGHT: f32 = 8.0 + 1.0 + 20.0;
 /// From the documentation's edge to its text, which lines up with the symbol.
 const HOVER_INSET: f32 = 1.0 + HOVER_PADDING;
 /// Room below the line that is enough for documentation, which is otherwise put where
@@ -82,53 +93,6 @@ const DOCUMENTATION_INSETS: CodeInsets = CodeInsets {
     panel: 2.0 * (1.0 + DOCUMENTATION_PADDING_X),
     signature: 0.0,
 };
-
-/// Where a popup goes: `anchor_left` is where the anchor is drawn, `top`/`bottom` the
-/// line's; nothing goes above `area_top`, e.g. the title bar.
-pub struct Placement {
-    pub anchor_left: Pixels,
-    pub line_top: Pixels,
-    pub line_bottom: Pixels,
-    pub area_top: Pixels,
-    pub window_width: Pixels,
-    pub window_height: Pixels,
-}
-
-impl Placement {
-    /// The popup's left edge, `inset` before the anchor and inside the window.
-    fn left(&self, inset: f32, width: f32) -> Pixels {
-        (self.anchor_left - px(inset))
-            .min(self.window_width - px(width + WINDOW_MARGIN))
-            .max(px(WINDOW_MARGIN))
-    }
-
-    /// The room below the line, or above it.
-    fn room(&self, below: bool) -> Pixels {
-        let (top, bottom) = if below {
-            (self.line_bottom, self.window_height)
-        } else {
-            (self.area_top, self.line_top)
-        };
-        bottom - top - px(POPUP_GAP + WINDOW_MARGIN)
-    }
-
-    /// At most `max_width`, and no wider than the window.
-    fn max_width(&self, max_width: Pixels) -> Pixels {
-        max_width.min(self.window_width - px(2.0 * WINDOW_MARGIN))
-    }
-
-    /// `panels` with their left edge at `left`, below the line or above it.
-    fn place(&self, left: Pixels, below: bool, panels: Div) -> AnyElement {
-        let panels = panels.absolute().left(left).flex();
-        if below {
-            panels.top(self.line_bottom + px(POPUP_GAP)).items_start()
-        } else {
-            let bottom = self.window_height - self.line_top + px(POPUP_GAP);
-            panels.bottom(bottom).items_end()
-        }
-        .into_any_element()
-    }
-}
 
 /// What popups take from the view: faces for documentation's code, the scroll position of
 /// its body, which the mouse wheel and the plugin's page keys move, how wide a character of
@@ -200,13 +164,23 @@ impl DocumentationScroll {
 }
 
 /// A list with the selected row's documentation beside it, documentation alone, or notes.
-pub fn render_popup(popup: &Popup, placement: Placement, view: &PopupView) -> AnyElement {
+pub fn render_popup(popup: &Popup, placement: &mut Placement, view: &PopupView) -> AnyElement {
     match &popup.documentation {
         Some(documentation) if popup.rows.is_empty() => {
-            render_hover(documentation, popup, &placement, view)
+            render_hover(documentation, popup, placement, view)
         }
-        None if popup.rows.is_empty() => render_notes(&popup.notes, &placement, view),
-        _ => render_list_popup(popup, &placement, view),
+        None if popup.rows.is_empty() => render_notes(&popup.notes, placement, view),
+        _ => render_list_popup(popup, placement, view),
+    }
+}
+
+/// Which popups on a line are placed first, nearest it: those whose height is known before
+/// they are laid out, a signature then notes; lists and documentation go past them.
+pub fn placement_order(popup: &Popup) -> u8 {
+    match popup {
+        Popup { above: true, .. } => 0,
+        Popup { documentation: None, rows, .. } if rows.is_empty() => 1,
+        _ => 2,
     }
 }
 
@@ -225,7 +199,7 @@ fn scrolling_column(id: ElementId) -> Stateful<Div> {
 /// Above the line, their messages in line with the anchor, or below when they fit there
 /// and not above, or there is more room; leaves the text after the anchor in view. Longer
 /// than the room, they scroll.
-fn render_notes(notes: &[Note], placement: &Placement, view: &PopupView) -> AnyElement {
+fn render_notes(notes: &[Note], placement: &mut Placement, view: &PopupView) -> AnyElement {
     let width = placement.max_width(view.notes_max_width);
     let text_width = width - px(NOTES_INSETS_X);
     let code_chars = chip_chars(text_width, view);
@@ -236,16 +210,19 @@ fn render_notes(notes: &[Note], placement: &Placement, view: &PopupView) -> AnyE
     let id = content_id("notes", notes.iter().map(|note| (&note.message, &note.source)));
     let notes = notes.iter().enumerate();
     let notes = notes.map(|(index, note)| render_note(note, index > 0, code_chars));
+    let max_height = placement.room(!fits_above).min(view.notes_max_height);
     let panel = panel()
         .bg(rgba(glass::note()))
         .border_color(rgba(glass::note_border()))
         .max_w(width)
-        .max_h(placement.room(!fits_above).min(view.notes_max_height))
+        .max_h(max_height)
         .overflow_hidden()
         .p(px(NOTES_PADDING))
         .child(scrolling_column(id).children(notes));
     let left = placement.left(NOTES_INSET, width.into());
-    placement.place(left, !fits_above, div().flex_col().child(panel))
+    let element = placement.place(left, !fits_above, div().flex_col().child(panel));
+    placement.reserve(!fits_above, height.min(max_height));
+    element
 }
 
 /// The note's icon by its message and source, `ruled` off from the note before it.
@@ -398,7 +375,7 @@ fn chunks(text: &str, chars: usize) -> Vec<&str> {
 fn render_hover(
     documentation: &Documentation,
     popup: &Popup,
-    placement: &Placement,
+    placement: &mut Placement,
     view: &PopupView,
 ) -> AnyElement {
     let (below, above) = (placement.room(true), placement.room(false));
@@ -412,33 +389,49 @@ fn render_hover(
     let has_header = !documentation.container.is_empty() || !documentation.kind.is_empty();
     let signature = documentation.signature.as_ref().map(|signature| {
         let signature = signature_box(signature, font::LINE_HEIGHT, view);
-        let signature = signature.px(px(HOVER_SIGNATURE_PADDING_X)).py(px(8.0));
+        let signature = signature.px(px(HOVER_SIGNATURE_PADDING_X)).py(px(SIGNATURE_PADDING_Y));
         signature.rounded_fill(8.0, glass::field()).bordered(glass::ink(0x0f)).into_any_element()
     });
     let container = div().min_w_0().truncate().child(documentation.container.clone());
     let kind = div().flex_none().child(documentation.kind.clone());
     let header = div().flex().flex_none().justify_between().gap(px(12.0)).child(container);
     let header = header.text(font::small_size(), color::fg_dim()).child(kind);
+    let signature_only = popup.above && documentation.blocks.is_empty();
+    let max_height = placement.room(fits_below).min(view.max_height);
     let panel = panel()
         .w(width)
-        .max_h(placement.room(fits_below).min(view.max_height))
+        .max_h(max_height)
         .overflow_hidden()
-        .pad(14.0, HOVER_PADDING, 12.0)
-        .gap(px(10.0))
+        .pad(HOVER_PADDING_TOP, HOVER_PADDING, HOVER_PADDING_BOTTOM)
+        .gap(px(HOVER_GAP))
         .when(has_header, |panel| panel.child(header))
         .when(!documentation.is_empty(), |panel| {
             // A signature's popup leaves the scroll position to other documentation shown.
-            if popup.above && documentation.blocks.is_empty() {
+            if signature_only {
                 return panel.children(signature);
             }
             let blocks = &documentation.blocks;
-            panel.child(render_body(signature, blocks, 10.0, code_chars, view))
+            panel.child(render_body(signature, blocks, HOVER_GAP, code_chars, view))
         })
         .when(!popup.hints.is_empty(), |panel| {
-            panel.child(render_hints(popup.hints).gap(px(18.0)).pt(px(10.0)))
+            panel.child(render_hints(popup.hints).gap(px(18.0)).pt(px(HINTS_PADDING_TOP)))
         });
     let left = placement.left(HOVER_INSET, width.into());
-    placement.place(left, fits_below, div().flex_col().child(panel))
+    let element = placement.place(left, fits_below, div().flex_col().child(panel));
+    if signature_only {
+        let height = signature_height(&documentation, has_header, !popup.hints.is_empty());
+        placement.reserve(fits_below, height.min(max_height));
+    }
+    element
+}
+
+/// Of a popup with only a signature, as `render_hover` lays it out.
+fn signature_height(documentation: &Documentation, has_header: bool, has_hints: bool) -> Pixels {
+    let lines = documentation.signature.as_ref().map_or(0, |code| code.text.lines().count());
+    let signature = lines as f32 * font::LINE_HEIGHT + 2.0 * (SIGNATURE_PADDING_Y + 1.0);
+    let header = if has_header { font::LINE_HEIGHT + HOVER_GAP } else { 0.0 };
+    let hints = if has_hints { HOVER_GAP + HINTS_PADDING_TOP + HINTS_HEIGHT } else { 0.0 };
+    px(2.0 + HOVER_PADDING_TOP + HOVER_PADDING_BOTTOM + header + signature + hints)
 }
 
 /// The list below the line, or above it when it does not fit; the documentation beside
