@@ -449,9 +449,7 @@ fn render_list_popup(popup: &Popup, placement: &Placement, view: &PopupView) -> 
         rows * ROW_HEIGHT + (rows - 1.0).max(0.0) * ROW_GAP + 2.0 * (LIST_PADDING + 1.0);
     let below = placement.room(true) >= px(list_height);
     let list_left = placement.left(LABEL_INSET, LIST_WIDTH);
-    let list_right = list_left + px(LIST_WIDTH + PANEL_GAP);
-    let room_right = placement.window_width - px(WINDOW_MARGIN) - list_right;
-    let room_left = list_left - px(PANEL_GAP + WINDOW_MARGIN);
+    let (room_left, room_right) = room_beside(list_left, placement.window_width);
     let room_beside = room_right.max(room_left).max(px(DOCUMENTATION_WIDTH));
     let max_width = view.max_width.min(room_beside);
     let documentation = popup.documentation.as_ref().map(|documentation| {
@@ -463,13 +461,31 @@ fn render_list_popup(popup: &Popup, placement: &Placement, view: &PopupView) -> 
     });
     let list = render_list(popup, view);
     let (left, children) = match documentation {
-        Some((width, panel)) if width > room_right => {
-            (list_left - width - px(PANEL_GAP), vec![panel, list])
-        }
-        Some((_, panel)) => (list_left, vec![list, panel]),
+        Some((width, panel)) => match beside(list_left, width, placement.window_width) {
+            (left, true) => (left, vec![panel, list]),
+            (left, false) => (left, vec![list, panel]),
+        },
         None => (list_left, vec![list]),
     };
     placement.place(left, below, div().gap(px(PANEL_GAP)).children(children))
+}
+
+/// The room for documentation on the left of a list at `list_left`, and on its right.
+fn room_beside(list_left: Pixels, window_width: Pixels) -> (Pixels, Pixels) {
+    let room_left = list_left - px(PANEL_GAP + WINDOW_MARGIN);
+    let room_right = window_width - list_left - px(LIST_WIDTH + PANEL_GAP + WINDOW_MARGIN);
+    (room_left, room_right)
+}
+
+/// Where a list at `list_left` and its documentation `width` wide start, and whether the
+/// documentation comes first: on the right if it fits there, else on the side with more
+/// room, both moved inside the window when it fits on neither.
+fn beside(list_left: Pixels, width: Pixels, window_width: Pixels) -> (Pixels, bool) {
+    let (room_left, room_right) = room_beside(list_left, window_width);
+    let first = width > room_right && room_left > room_right;
+    let left = if first { list_left - width - px(PANEL_GAP) } else { list_left };
+    let total = width + px(LIST_WIDTH + PANEL_GAP);
+    (left.min(window_width - total - px(WINDOW_MARGIN)).max(px(WINDOW_MARGIN)), first)
 }
 
 /// Takes the mouse, so the wheel scrolls the popup and not the buffer behind it.
@@ -763,6 +779,17 @@ mod tests {
         assert_eq!(wrapped_lines(widths(&[40.0, 60.0]), px(100.0)), 1);
         assert_eq!(wrapped_lines(widths(&[40.0, 61.0, 39.0]), px(100.0)), 2);
         assert_eq!(wrapped_lines(widths(&[30.0, 250.0, 50.0]), px(100.0)), 4);
+    }
+
+    #[test]
+    fn documentation_goes_beside_the_list_inside_the_window() {
+        let beside = |list_left: f32, window_width: f32| {
+            beside(px(list_left), px(DOCUMENTATION_WIDTH), px(window_width))
+        };
+        assert_eq!(beside(100.0, 960.0), (px(100.0), false));
+        assert_eq!(beside(480.0, 960.0), (px(112.0), true));
+        assert_eq!(beside(232.0, 960.0), (px(144.0), false));
+        assert_eq!(beside(300.0, 900.0), (px(WINDOW_MARGIN), true));
     }
 
     #[test]
