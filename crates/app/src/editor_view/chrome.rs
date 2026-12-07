@@ -29,7 +29,7 @@ use crate::outline_view::{
     fitting_rows_in, render_outline, render_toolbar, row_height,
 };
 use crate::pane_view::{PANE_GAP, PaneChrome, pane_margin, render_pane, screen_bounds};
-use crate::popup_view::{Placement, PopupView, Taken, placement_order, render_popup};
+use crate::popup_view::{Placement, PopupView, placement_order, render_popup};
 use crate::preview_view::render_preview;
 use crate::settings::SpinnersSettings;
 use crate::spinner::{ring, shown_segments};
@@ -93,7 +93,7 @@ impl EditorView {
         let mut shown: Vec<_> =
             self.surfaces.popups.iter().filter_map(|retained| retained.shown(transition)).collect();
         shown.sort_by_key(|shown| placement_order(shown.content));
-        let mut taken: HashMap<usize, Taken> = HashMap::new();
+        let mut taken = None;
         shown
             .into_iter()
             .filter_map(|shown| {
@@ -124,10 +124,10 @@ impl EditorView {
                     area_top: self.text_inset(),
                     window_width: frame_size.width,
                     window_height: frame_size.height,
-                    taken: taken.get(&line).copied().unwrap_or_default(),
-                };
+                }
+                .past(taken);
                 let element = render_popup(popup, &mut placement, &view);
-                taken.insert(line, placement.taken);
+                taken = Some((placement.line_top, placement.line_bottom));
                 Some(shown.look.apply(element))
             })
             .collect()

@@ -16,7 +16,7 @@ use crate::widgets::{StyleExt, glass_surface, hsla, icon, key_hint};
 
 mod placement;
 
-pub use placement::{Placement, Taken};
+pub use placement::Placement;
 
 const LIST_WIDTH: f32 = 440.0;
 /// Of documentation beside the list, which grows wider with its code.
@@ -47,8 +47,8 @@ const HOVER_PADDING_TOP: f32 = 14.0;
 const HOVER_PADDING_BOTTOM: f32 = 12.0;
 const HOVER_GAP: f32 = 10.0;
 const HINTS_PADDING_TOP: f32 = 10.0;
-/// Of `render_hints`: its padding, its border and the key caps.
-const HINTS_HEIGHT: f32 = 8.0 + 1.0 + 20.0;
+/// Of `render_hints` under the padding given it: its border and a line of text.
+const HINTS_HEIGHT: f32 = 1.0 + font::LINE_HEIGHT;
 /// From the documentation's edge to its text, which lines up with the symbol.
 const HOVER_INSET: f32 = 1.0 + HOVER_PADDING;
 /// Room below the line that is enough for documentation, which is otherwise put where
@@ -434,13 +434,15 @@ fn signature_height(documentation: &Documentation, has_header: bool, has_hints: 
     px(2.0 + HOVER_PADDING_TOP + HOVER_PADDING_BOTTOM + header + signature + hints)
 }
 
-/// The list below the line, or above it when it does not fit; the documentation beside
+/// The list below the line, or above it when it does not fit and there is more room
+/// there; the documentation beside
 /// it, on the right if there is room.
 fn render_list_popup(popup: &Popup, placement: &Placement, view: &PopupView) -> AnyElement {
     let rows = popup.rows.len() as f32;
     let list_height =
         rows * ROW_HEIGHT + (rows - 1.0).max(0.0) * ROW_GAP + 2.0 * (LIST_PADDING + 1.0);
-    let below = placement.room(true) >= px(list_height);
+    let (room_below, room_above) = (placement.room(true), placement.room(false));
+    let below = room_below >= px(list_height) || room_below >= room_above;
     let list_left = placement.left(LABEL_INSET, LIST_WIDTH);
     let (room_left, room_right) = room_beside(list_left, placement.window_width);
     let room_beside = room_right.max(room_left).max(px(DOCUMENTATION_WIDTH));
