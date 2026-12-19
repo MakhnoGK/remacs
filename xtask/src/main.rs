@@ -169,6 +169,11 @@ fn notices(cargo: &str, root: &Path, sources: &Path, out: &Path) -> Result<PathB
         return Ok(notices);
     }
     create(out)?;
+    run(Command::new(cargo).args(["about", "--version"])).map_err(|error| {
+        format!("{error}; it is installed by `cargo install cargo-about --locked --features cli`")
+    })?;
+    // `cargo about` reads the metadata of every locked crate, which a build does not fetch.
+    run(Command::new(cargo).current_dir(root).args(["fetch", "--locked"]))?;
     // Written aside first, so that a failure leaves no half file to be taken as made.
     let written = out.join(format!(".{NOTICES}.new"));
     run(Command::new(cargo)
@@ -179,10 +184,7 @@ fn notices(cargo: &str, root: &Path, sources: &Path, out: &Path) -> Result<PathB
         .arg(root.join("crates/app/Cargo.toml"))
         .arg("--output-file")
         .arg(&written)
-        .arg(&template))
-    .map_err(|error| {
-        format!("{error}; it is installed by `cargo install cargo-about --locked --features cli`")
-    })?;
+        .arg(&template))?;
     rename(&written, &notices)?;
     Ok(notices)
 }
@@ -469,7 +471,11 @@ fn grammars(out: &Path) -> Result {
 
 /// Shows what the tool says on stderr (cargo's progress, anyone's errors), not its chatter.
 fn run(command: &mut Command) -> Result {
-    let program = command.get_program().display().to_string();
+    let program = std::iter::once(command.get_program())
+        .chain(command.get_args().take_while(|arg| !arg.to_string_lossy().starts_with('-')))
+        .map(|part| part.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ");
     let status =
         command.stdout(Stdio::null()).status().map_err(|error| format!("{program}: {error}"))?;
     if status.success() { Ok(()) } else { Err(format!("{program} failed ({status})")) }
