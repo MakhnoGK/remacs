@@ -12,24 +12,17 @@ use remacs_theme::{color, font as theme_font, glass};
 
 use crate::editor_view::EditorView;
 use crate::widgets::{
-    PressExt, StyleExt, bottom_centered, glass_surface, kbd, key_caps, key_hint, pill,
-    pill_separator, text_run,
+    PILL_ITEM_HEIGHT, PILL_ITEM_PADDING, PressExt, StyleExt, bottom_centered, glass_surface, kbd,
+    key_caps, key_hint, pill, pill_inset, pill_item, pill_separator, text_run,
 };
 
 /// Keys and what they do.
 pub type Hints = &'static [(&'static str, &'static str)];
 
-const SIDE: f32 = 16.0;
-/// Of the row over what is under it: the window's bottom, or the pane's top.
-pub const BOTTOM: f32 = 14.0;
 const GAP: f32 = 12.0;
-/// Where what opens from the row starts, clear of its pills.
-const ABOVE_ROW: f32 = 52.0;
-const ITEM_HEIGHT: f32 = 24.0;
-const ITEM_PADDING: f32 = 8.0;
+/// Between the row's pills and what opens from it.
+const ABOVE_ROW_GAP: f32 = 6.0;
 const ITEM_GAP: f32 = 6.0;
-/// A pill's padding and border, and the gap between its items.
-const PILL_INSET: f32 = 4.0;
 const PILL_ITEM_GAP: f32 = 2.0;
 /// A key cap's padding and border on each side.
 const KEY_CAP_INSET: f32 = 7.0;
@@ -87,13 +80,13 @@ pub fn fit_hints(hints: Hints, show: bool, side_room: f32, window: &Window) -> F
     if !show || hints.is_empty() {
         return fitted(0, px(0.0));
     }
-    let room = window.viewport_size().width - px(2.0 * (SIDE + GAP + side_room));
+    let room = window.viewport_size().width - px(2.0 * (glass::capsule_margin() + GAP + side_room));
     let widths: Vec<Pixels> =
         hints.iter().map(|&(keys, label)| hint_width(keys, label, window)).collect();
     let pill_width = |items: &[Pixels], extra: Option<Pixels>| {
         let all = items.iter().chain(extra.as_ref());
         let gaps = PILL_ITEM_GAP * all.clone().count().saturating_sub(1) as f32;
-        all.fold(px(2.0 * PILL_INSET + gaps), |sum, &width| sum + width)
+        all.fold(px(2.0 * pill_inset() + gaps), |sum, &width| sum + width)
     };
     let all = pill_width(&widths, None);
     if all <= room {
@@ -113,7 +106,8 @@ pub fn fit_hints(hints: Hints, show: bool, side_room: f32, window: &Window) -> F
 /// The row, its three slots side by side; the middle one stays centered while the
 /// status fits its side.
 pub fn render_row(echo: Option<AnyElement>, hints: Option<Div>, status: AnyElement) -> Div {
-    let row = div().absolute().left(px(SIDE)).right(px(SIDE)).bottom(px(BOTTOM)).row(GAP);
+    let margin = px(glass::capsule_margin());
+    let row = div().absolute().left(margin).right(margin).bottom(margin).row(GAP);
     row.child(div().flex_1().min_w_0().flex().children(echo))
         .child(div().flex_none().flex().children(hints))
         .child(div().flex_1().flex().justify_end().child(status))
@@ -121,12 +115,13 @@ pub fn render_row(echo: Option<AnyElement>, hints: Option<Div>, status: AnyEleme
 
 /// The room a message has: its side of the row.
 pub fn echo_room(fitted: &FittedHints, window: &Window) -> Pixels {
-    (window.viewport_size().width - px(2.0 * (SIDE + GAP)) - fitted.width) / 2.0
+    let sides = px(2.0 * (glass::capsule_margin() + GAP));
+    (window.viewport_size().width - sides - fitted.width) / 2.0
 }
 
-/// An item of a pill, its children `gap` apart.
-fn pill_item(gap: f32) -> Div {
-    div().row(gap).bar(ITEM_HEIGHT, ITEM_PADDING)
+/// Where what opens from the row starts, clear of its pills.
+fn above_row() -> f32 {
+    glass::capsule_margin() + glass::capsule_height() + ABOVE_ROW_GAP
 }
 
 /// The keys of a prefix typed so far, with a caret waiting for the next one.
@@ -147,7 +142,7 @@ pub fn render_message_echo(
     cx: &mut Context<EditorView>,
 ) -> Div {
     let text = one_line(&message.text);
-    let overhead = px(2.0 * (PILL_INSET + ITEM_PADDING) + MARK_SIZE + MARK_GAP);
+    let overhead = px(2.0 * (pill_inset() + PILL_ITEM_PADDING) + MARK_SIZE + MARK_GAP);
     let full_width = text_width(&text, theme_font::ui(), theme_font::status_size(), window);
     let cut = message.text.contains('\n') || full_width + overhead > room;
     let whole_key = whole_key.filter(|_| cut);
@@ -204,7 +199,7 @@ pub fn render_hints_list(fitted: &FittedHints, title: &str) -> Option<impl IntoE
     }
     let rows = listed
         .iter()
-        .map(|&(keys, label)| key_hint(keys, label, 10.0).bar(LIST_ROW_HEIGHT, ITEM_PADDING));
+        .map(|&(keys, label)| key_hint(keys, label, 10.0).bar(LIST_ROW_HEIGHT, PILL_ITEM_PADDING));
     let list = glass_surface(glass::HINT_RADIUS)
         .w(px(LIST_WIDTH))
         .p(px(6.0))
@@ -215,7 +210,7 @@ pub fn render_hints_list(fitted: &FittedHints, title: &str) -> Option<impl IntoE
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(section_heading(title))
         .children(rows);
-    Some(bottom_centered(ABOVE_ROW, list))
+    Some(bottom_centered(above_row(), list))
 }
 
 /// What the keys of the card do.
@@ -232,7 +227,8 @@ pub fn render_message_card(
     keys: CardKeys,
     window: &Window,
 ) -> impl IntoElement {
-    let width = px(CARD_WIDTH).min(window.viewport_size().width - px(2.0 * SIDE));
+    let width =
+        px(CARD_WIDTH).min(window.viewport_size().width - px(2.0 * glass::capsule_margin()));
     let kind = match message.kind {
         MessageKind::Info => "Message",
         MessageKind::Done => "Done",
@@ -280,7 +276,7 @@ pub fn render_prefix_keys(
     let count = continuations.len();
     let capacity = columns * max_rows;
     let more = count.saturating_sub(capacity);
-    let prefix_row = |gap| div().row(gap).bar(PREFIX_ROW_HEIGHT, ITEM_PADDING);
+    let prefix_row = |gap| div().row(gap).bar(PREFIX_ROW_HEIGHT, PILL_ITEM_PADDING);
     let mut entries: Vec<Div> = continuations
         .iter()
         .take(if more > 0 { capacity - 1 } else { capacity })
@@ -315,7 +311,7 @@ pub fn render_prefix_keys(
     let counted = div().status_text(color::fg_placeholder()).child(format!("{count} keys"));
     let footer = card_footer(ITEM_GAP, 34.0, 16.0).children(key_caps(cancel_key)).child("Cancel");
     card()
-        .right(px(SIDE))
+        .right(px(glass::capsule_margin()))
         .text_size(px(theme_font::status_size()))
         .child(card_heading(title).child(counted))
         .child(grid)
@@ -335,8 +331,8 @@ fn kind_mark(kind: MessageKind) -> Option<Div> {
 fn card() -> Div {
     glass_surface(glass::HINT_RADIUS)
         .absolute()
-        .left(px(SIDE))
-        .bottom(px(ABOVE_ROW))
+        .left(px(glass::capsule_margin()))
+        .bottom(px(above_row()))
         .column()
         .overflow_hidden()
         .ui()
@@ -362,7 +358,7 @@ fn card_footer(gap: f32, height: f32, padding: f32) -> Div {
 fn section_heading(title: &str) -> Div {
     div()
         .row(0.0)
-        .bar(24.0, ITEM_PADDING)
+        .bar(PILL_ITEM_HEIGHT, PILL_ITEM_PADDING)
         .text(theme_font::small_size(), color::fg_placeholder())
         .child(title.to_uppercase())
 }
@@ -373,12 +369,13 @@ fn chip_label(shown: usize, hidden: usize) -> String {
 }
 
 fn chip_width(label: &str, window: &Window) -> Pixels {
-    text_width(label, theme_font::ui(), theme_font::status_size(), window) + px(2.0 * ITEM_PADDING)
+    text_width(label, theme_font::ui(), theme_font::status_size(), window)
+        + px(2.0 * PILL_ITEM_PADDING)
 }
 
 fn hint_width(keys: &str, label: &str, window: &Window) -> Pixels {
     let label = text_width(label, theme_font::ui(), theme_font::status_size(), window);
-    keys.split_whitespace().fold(px(2.0 * ITEM_PADDING) + label, |sum, cap| {
+    keys.split_whitespace().fold(px(2.0 * PILL_ITEM_PADDING) + label, |sum, cap| {
         let cap_width = text_width(cap, theme_font::mono(), theme_font::small_size(), window);
         sum + cap_width + px(2.0 * KEY_CAP_INSET + ITEM_GAP)
     })

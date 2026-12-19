@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{TextStrokes, WindowBackgroundAppearance};
+use gpui::{Pixels, Point, TextStrokes, WindowBackgroundAppearance, point, px};
 use remacs_theme::font::{self, CodeFont};
 use remacs_theme::{Appearance, DEFAULT, LIGHT, SYSTEM, cursor};
 use serde::Deserialize;
@@ -81,6 +81,9 @@ settings_sections! {
         pub height: CursorHeight = CursorHeight::default(),
         /// Pixels, of the block's corners in text, tables, prompts and terminals.
         pub radius: f32 = cursor::DEFAULT_RADIUS,
+        /// Milliseconds the text's cursor is shown, then hidden, while the window has the
+        /// keys; 0 keeps it shown.
+        pub blink: u64 = 500,
     }
 
     /// How the region is drawn in text.
@@ -220,6 +223,18 @@ settings_sections! {
         /// Pixels, of the line under the text.
         pub thickness: f32 = 3.0,
         pub completion: bool = true,
+    }
+
+    /// The capsules over the window's top and bottom: macOS's window buttons, the title,
+    /// chips and toolbars, the echo area, the keys and the status; text and terminals go on
+    /// under them.
+    #[derive(Clone, Copy)]
+    pub struct CapsuleSettings {
+        /// Pixels from the window's edges to the capsules, and to the pane.
+        pub margin: f32 = 14.0,
+        pub height: f32 = 34.0,
+        /// Pixels between the capsules and the text clear of them.
+        pub text_gap: f32 = 10.0,
     }
 
     /// How the pane under the text, prompts and popups come and go: those by the text, and
@@ -383,6 +398,12 @@ impl EchoSettings {
     }
 }
 
+impl CursorSettings {
+    pub fn blink(&self) -> Option<Duration> {
+        (self.blink > 0).then(|| Duration::from_millis(self.blink))
+    }
+}
+
 impl PrefixKeysSettings {
     pub fn delay(&self) -> Duration {
         Duration::from_millis(self.delay)
@@ -420,6 +441,33 @@ pub enum DirectoryPosition {
     #[default]
     Above,
     Below,
+}
+
+// shortcut: macOS's window buttons as measured on macOS 27; read their frames once another
+// version draws them otherwise.
+const WINDOW_BUTTON: f32 = 14.0;
+const WINDOW_BUTTON_PITCH: f32 = 23.0;
+
+impl CapsuleSettings {
+    /// From the window's top or bottom to where text clear of the capsules starts or ends.
+    pub fn text_inset(&self) -> f32 {
+        self.margin + self.height + self.text_gap
+    }
+
+    /// Around macOS's window buttons in their capsule, alike on every side.
+    fn button_padding(&self) -> f32 {
+        (self.height - WINDOW_BUTTON) / 2.0
+    }
+
+    /// The first window button's top left corner.
+    pub fn window_buttons(&self) -> Point<Pixels> {
+        let at = px(self.margin + self.button_padding());
+        point(at, at)
+    }
+
+    pub fn buttons_width(&self) -> f32 {
+        2.0 * WINDOW_BUTTON_PITCH + WINDOW_BUTTON + 2.0 * self.button_padding()
+    }
 }
 
 impl TransitionsSettings {

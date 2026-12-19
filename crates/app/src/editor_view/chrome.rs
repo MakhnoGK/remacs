@@ -15,8 +15,7 @@ use remacs_frame::TEXT_CONFIGURED;
 use remacs_theme::{color, font, glass};
 
 use super::{
-    CLOSE_KEY, COPY_MESSAGE_KEY, EditorView, FOOTER_FADE_HEIGHT, Metrics, OpenMessage,
-    PromptSurface, ROW_MARGIN, TEXT_TOP, TITLE_BAR_HEIGHT,
+    CLOSE_KEY, COPY_MESSAGE_KEY, EditorView, Metrics, OpenMessage, PromptSurface, ROW_MARGIN,
 };
 use crate::bottom_row::{
     CardKeys, FittedHints, Hints, PrefixKeys, echo_room, fit_hints, render_hints,
@@ -29,18 +28,32 @@ use crate::outline_view::{
     COMMIT_HEIGHT, OutlineScrolled, beside_height, fits_history, fitting_commits, fitting_rows,
     fitting_rows_in, render_outline, render_toolbar, row_height,
 };
-use crate::pane_view::{PANE_BOTTOM, PANE_GAP, PaneChrome, render_pane, screen_bounds};
-use crate::popup_view::{Placement, PopupView, render_popup};
+use crate::pane_view::{PANE_GAP, PaneChrome, pane_margin, render_pane, screen_bounds};
+use crate::popup_view::{Placement, PopupView, placement_order, render_popup};
 use crate::preview_view::render_preview;
 use crate::settings::SpinnersSettings;
 use crate::spinner::{ring, shown_segments};
 use crate::transition::{Look, Retained, Side};
 use crate::widgets::{
-    PressExt, Scrolled, StyleExt, icon, modified_dot, over, pill, pill_separator, tone_color,
+    PressExt, Scrolled, StyleExt, icon, modified_dot, over, pill, pill_item, pill_separator,
+    tone_color,
 };
 
 /// Per mode; one popup shows a handful.
 const MAX_HIGHLIGHTED_SNIPPETS: usize = 64;
+/// Between capsules side by side.
+const CAPSULE_GAP: f32 = 8.0;
+
+/// Drags the frame by `element`, as a title bar would; a double click zooms it.
+fn drags_window(element: Div) -> Div {
+    element.on_mouse_down(MouseButton::Left, |event, window, cx| {
+        cx.stop_propagation();
+        match event.click_count {
+            2 => window.titlebar_double_click(),
+            _ => window.start_window_move(),
+        }
+    })
+}
 
 impl EditorView {
     /// Popups next to the text they belong to, e.g. completions under the word or the
@@ -77,8 +90,12 @@ impl EditorView {
             notes_max_height: px(self.problems.max_height),
             completion_swatches: self.swatches.completion,
         };
-        let shown = self.surfaces.popups.iter().filter_map(|retained| retained.shown(transition));
+        let mut shown: Vec<_> =
+            self.surfaces.popups.iter().filter_map(|retained| retained.shown(transition)).collect();
+        shown.sort_by_key(|shown| placement_order(shown.content));
+        let mut taken = None;
         shown
+            .into_iter()
             .filter_map(|shown| {
                 let popup = shown.content;
                 let buffer = self.editor.window_buffer();
@@ -88,7 +105,7 @@ impl EditorView {
                 if row < 0.0 {
                     return None;
                 }
-                let line_top = origin.y + px(TEXT_TOP) + line_height * row;
+                let line_top = origin.y + self.text_inset() + line_height * row;
                 if line_top >= window_bottom {
                     return None;
                 }
@@ -100,15 +117,18 @@ impl EditorView {
                 let column = column as f32 - self.window_state.sideways.shown();
                 let anchor_left = origin.x + self.window_state.text_left + px(ROW_MARGIN);
                 let anchor_left = anchor_left + gutter_width + metrics.char_width * column.max(0.0);
-                let placement = Placement {
+                let mut placement = Placement {
                     anchor_left,
                     line_top,
                     line_bottom: line_top + line_height,
-                    area_top: px(TITLE_BAR_HEIGHT),
+                    area_top: self.text_inset(),
                     window_width: frame_size.width,
                     window_height: frame_size.height,
-                };
-                Some(shown.look.apply(render_popup(popup, placement, &view)))
+                }
+                .past(taken);
+                let element = render_popup(popup, &mut placement, &view);
+                taken = Some((placement.line_top, placement.line_bottom));
+                Some(shown.look.apply(element))
             })
             .collect()
     }
@@ -130,7 +150,7 @@ impl EditorView {
                 let name = name.clone();
                 let bounds = screen_bounds(window.viewport_size(), pane.height);
                 let under = over(glass::pane(), glass::window_tint());
-                self.render_screen_in(&name, bounds, Point::default(), under, window, cx)
+                self.render_screen_in(&name, bounds, px(0.0), Point::default(), under, window, cx)
             }
             _ => None,
         };
@@ -194,25 +214,69 @@ impl EditorView {
         render_preview(preview, &|code| self.faces_of(code))
     }
 
-    /// The window buffer's name in the middle of the title bar, unless chips name it; with
-    /// other windows, its own name, bright only in the selected one. Named as buffers are
-    /// listed: a terminal by the title its program sets.
-    pub(super) fn render_header(&self, titled: bool, split: bool) -> Div {
-        let name = self.editor.shown_name(self.editor.window_buffer());
-        let header = div().across().top_0().h(px(TITLE_BAR_HEIGHT)).row(6.0).justify_center();
-        let header = header.ui().text_size(px(font::ui_size()));
+    /// A window's header: `tabs` on its left, else its title in the middle, `toolbar` on its
+    /// right; `capsuled` at the frame's top, each in a pill as the status is at its bottom,
+    /// which drags the frame where no chip or button takes the click.
+    pub(super) fn render_header(
+        &self,
+        tabs: Option<AnyElement>,
+        toolbar: Option<AnyElement>,
+        split: bool,
+        capsuled: bool,
+    ) -> Div {
+        let in_pill = |inner: Div| match capsuled {
+            true => drags_window(pill().flex_none().child(inner)),
+            false => inner,
+        };
+        let chips = |chips: AnyElement| in_pill(div().flex().child(chips));
+        let side = || div().absolute().top_0().bottom_0().flex().items_center();
+        let name = (tabs.is_none()).then(|| self.render_title(split)).flatten().map(|name| {
+            div().absolute().inset_0().flex().items_center().justify_center().child(in_pill(name))
+        });
+        let margin = px(self.capsules.margin);
+        div()
+            .absolute()
+            .inset_0()
+            .ui()
+            .text_size(px(font::ui_size()))
+            .children(name)
+            .children(tabs.map(|tabs| side().left(px(self.header_left())).child(chips(tabs))))
+            .children(toolbar.map(|bar| side().right(margin).child(chips(bar))))
+    }
+
+    /// The window buffer's name; with other windows, its own name, bright only in the
+    /// selected one. Named as buffers are listed: a terminal by the title its program sets.
+    fn render_title(&self, split: bool) -> Option<Div> {
         // Elsewhere than on macOS the desktop's title bar already says it.
-        if !titled || (!split && cfg!(not(target_os = "macos"))) {
-            return header;
+        if !split && cfg!(not(target_os = "macos")) {
+            return None;
         }
+        let name = self.editor.shown_name(self.editor.window_buffer());
+        let title = pill_item(6.0).ui().text(font::ui_size(), color::fg_main());
         if split {
             let name = div().fg(color::fg_dim()).child(name);
-            return header.child(name.when(self.drawing_selected(), |name| {
+            return Some(title.child(name.when(self.drawing_selected(), |name| {
                 name.font_weight(gpui::FontWeight::MEDIUM).fg(color::fg_main())
-            }));
+            })));
         }
         let suffix = div().fg(color::fg_dim()).child("— Remacs");
-        header.child(div().font_weight(gpui::FontWeight::MEDIUM).child(name)).child(suffix)
+        Some(title.child(div().font_weight(gpui::FontWeight::MEDIUM).child(name)).child(suffix))
+    }
+
+    /// Where a window's header starts its chips: past macOS's window buttons in the frame's
+    /// top left corner.
+    pub(super) fn header_left(&self) -> f32 {
+        let capsules = self.capsules;
+        let cornered = self.frame_buttons && self.window_state.clip.origin == Point::default();
+        capsules.margin + if cornered { capsules.buttons_width() + CAPSULE_GAP } else { 0.0 }
+    }
+
+    /// The pill macOS's window buttons sit in, dragging the frame around them.
+    pub(super) fn render_window_buttons(&self) -> Option<Div> {
+        let capsules = self.capsules;
+        let margin = px(capsules.margin);
+        let buttons = pill().absolute().left(margin).top(margin).w(px(capsules.buttons_width()));
+        self.frame_buttons.then(|| drags_window(buttons))
     }
 
     /// The window buffer's outline in the rows that fit `height`, the viewport set to them.
@@ -349,10 +413,11 @@ impl EditorView {
             || self.editor.message().is_some()
             || !self.editor.pending_keys().is_empty();
         let transition = self.transitions.popup().coming_from(Side::Below);
+        let zone_height = self.text_inset();
         let reveal = &mut self.surfaces.row;
         reveal.update(shown.then_some(()), Instant::now(), transition.duration);
         // Takes no click from the screen under it, only whether the mouse is there.
-        let zone = div().id("bottom-row-zone").across().bottom_0().h(px(FOOTER_FADE_HEIGHT));
+        let zone = div().id("bottom-row-zone").across().bottom_0().h(zone_height);
         let zone = zone.on_hover(cx.listener(|view, hovered: &bool, _, cx| {
             view.row_hovered = *hovered;
             cx.notify();
@@ -415,7 +480,7 @@ impl EditorView {
     /// is gone.
     pub(super) fn pane_lift(&self) -> Option<(Pixels, Look)> {
         let shown = self.surfaces.pane.shown(self.transitions.pane())?;
-        let lift = px(shown.content.0.height + PANE_BOTTOM + PANE_GAP);
+        let lift = px(shown.content.0.height + pane_margin() + PANE_GAP);
         Some((lift, shown.look))
     }
 

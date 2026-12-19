@@ -56,5 +56,5 @@ fn frame_while_searching(bencher: Bencher, matches: usize) {
         commands: &commands,
         link: None,
     };
-    bencher.bench_local(|| black_box(rows(&term, &overlay)));
+    bencher.bench_local(|| black_box(rows(&term, &overlay, 0)));
 }

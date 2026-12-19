@@ -5,7 +5,8 @@ use remacs_theme::{color, font, glass};
 use super::{BANNER_HEIGHT, BANNER_TOP, between_sides, chip_frame, ref_chip};
 use crate::editor_view::EditorView;
 use crate::table_view::clickable;
-use crate::widgets::{StyleExt, icon, shadow, tone_color};
+use crate::tabs_view::CHIP_HEIGHT;
+use crate::widgets::{PILL_ITEM_RADIUS, StyleExt, icon, shadow, tone_color};
 
 /// What is in progress across the top: its name and refs, the step, the commit applied,
 /// how far the conflicts are, and the buttons to go on.
@@ -71,7 +72,7 @@ fn render_banner_button(button: BannerButton, cx: &mut Context<EditorView>) -> D
 /// Buttons at the right of the title bar, with a badge for what each would move.
 pub fn render_toolbar(buttons: Vec<ToolbarButton>, cx: &mut Context<EditorView>) -> Div {
     let buttons = buttons.into_iter().map(|button| toolbar_button(button, cx));
-    div().absolute().top(px(9.0)).right(px(14.0)).flex().gap(px(8.0)).children(buttons)
+    div().flex().gap(px(8.0)).children(buttons)
 }
 
 fn toolbar_button(button: ToolbarButton, cx: &mut Context<EditorView>) -> Div {
@@ -86,8 +87,8 @@ fn toolbar_button(button: ToolbarButton, cx: &mut Context<EditorView>) -> Div {
     });
     div()
         .row(6.0)
-        .bar(26.0, 10.0)
-        .rounded_fill(7.0, glass::control())
+        .bar(CHIP_HEIGHT, 10.0)
+        .rounded_fill(PILL_ITEM_RADIUS, glass::control())
         .bordered(glass::control_border())
         .shadow(vec![shadow(glass::shadow(0x99), 1.0, 2.0, 0.0)])
         .ui()

@@ -4,7 +4,7 @@ use std::mem;
 
 use gpui::{
     Along, AnyElement, Bounds, Context, Div, Pixels, Point, Window, div, point, prelude::*, px,
-    rgba,
+    rgba, size,
 };
 use remacs_core::{Axis, Layout, WindowId};
 use remacs_theme::{color, font, glass};
@@ -25,9 +25,10 @@ use crate::widgets::{PressExt, Scrolled, StyleExt};
 /// keys for the bottom row, its popups.
 pub(super) struct WindowParts {
     pub(super) body: AnyElement,
+    /// On its header's left: chips naming what it shows, in place of its title.
+    pub(super) tabs: Option<AnyElement>,
+    /// On its header's right.
     pub(super) toolbar: Option<AnyElement>,
-    /// Chips name what it shows, in place of its title.
-    pub(super) tabbed: bool,
     pub(super) hints: Hints,
     pub(super) popups: Vec<AnyElement>,
     /// Drawn as text, whose popups they are.
@@ -127,9 +128,12 @@ impl EditorView {
         let showing_screen = self.editor.is_screen(&window_name);
         self.window_state.showing_screen = showing_screen;
         let (frame_size, reserved) = (self.window_state.frame.size, self.window_state.reserved);
-        // Tables and outlines are laid out in the window above the pane, leaving under them
-        // room for the bottom row, which rides on the pane.
-        let rows_area_height = frame_size.height - reserved;
+        // Tables and outlines are laid out in the window from where text starts down to the
+        // pane, leaving under them room for the bottom row, which rides on the pane.
+        let rows_top = self.text_inset();
+        let rows_area_height = frame_size.height - reserved - rows_top;
+        let rows_area =
+            Bounds::new(point(px(0.0), rows_top), size(frame_size.width, rows_area_height));
         let first_line = self.editor.viewport.first_line;
         let table_height = rows_area_height - px(ROWS_TOP) - px(LIST_BOTTOM);
         let table_rows = (table_height / px(ROW_PITCH)).floor().max(1.0) as usize;
@@ -145,31 +149,34 @@ impl EditorView {
             self.render_outline(lines, rows_area_height, window, cx)
         };
         self.window_state.showing_rows = table.is_some() || outline.is_some();
-        let (mut toolbar, mut tabbed, mut text_shown) = (None, false, false);
+        let (mut tabs, mut toolbar, mut text_shown) = (None, None, false);
         self.window_state.text_left = px(0.0);
         self.window_state.number_width = None;
         let (body, hints, popups) = match (table, outline) {
             _ if showing_screen => {
                 let controls = self.editor.text_controls().unwrap_or_default();
-                tabbed = controls.tabs.is_some();
-                toolbar = self.render_header_controls(controls.tabs, controls.buttons, cx);
-                let bounds = full_screen_bounds(frame_size, reserved, self.screen_fills);
+                (tabs, toolbar) = self.render_header_controls(controls.tabs, controls.buttons, cx);
+                let inset = f32::from(self.text_inset());
+                let bounds = full_screen_bounds(frame_size, reserved, inset, self.screen_fills);
                 let body = match screen_owners.get(&window_name) {
                     Some(&owner) if owner != self.editor.displayed_window() => {
-                        Some(render_shown_elsewhere(owner, cx))
+                        Some(placed(bounds).child(render_shown_elsewhere(owner, cx)))
                     }
                     _ => {
-                        let offset = self.window_state.frame.origin;
+                        let (offset, band) =
+                            (self.window_state.frame.origin, self.window_state.fade_room);
                         let under = rgba(glass::window_tint()).into();
-                        self.render_screen_in(&window_name, bounds, offset, under, window, cx)
+                        let top_left = bounds.origin - point(px(0.0), band);
+                        let drawn = Bounds::from_corners(top_left, bounds.bottom_right());
+                        self.render_screen_in(&window_name, bounds, band, offset, under, window, cx)
+                            .map(|screen| placed(drawn).child(screen))
                     }
                 };
-                let body = body.map_or_else(div, |screen| placed(bounds).child(screen));
-                (body.into_any_element(), controls.hints, Vec::new())
+                (body.unwrap_or_else(div).into_any_element(), controls.hints, Vec::new())
             }
             (None, Some((body, hints, outline_toolbar))) => {
                 toolbar = outline_toolbar;
-                (above_pane(body, rows_area_height), hints, Vec::new())
+                (placed(rows_area).child(body).into_any_element(), hints, Vec::new())
             }
             (Some(mut table), _) => {
                 self.editor.viewport.set_height(table_rows);
@@ -218,7 +225,7 @@ impl EditorView {
                         .then_some(&self.composition),
                 };
                 let body = render_table(table, first_line, scrolled, top.fract(), cursor, side, cx);
-                (above_pane(body, rows_area_height), hints, Vec::new())
+                (placed(rows_area).child(body).into_any_element(), hints, Vec::new())
             }
             (None, None) => {
                 let mut controls = self.editor.text_controls().unwrap_or_default();
@@ -231,8 +238,12 @@ impl EditorView {
                 self.window_state.number_width = controls.number_width;
                 let (body, popups) = self.render_text(window, cx);
                 let side = side.map(|side| {
-                    let side = render_text_side(side, side_width, rows_area_height, cx);
-                    above_pane(side, rows_area_height)
+                    placed(rows_area).child(render_text_side(
+                        side,
+                        side_width,
+                        rows_area_height,
+                        cx,
+                    ))
                 });
                 let body = div().absolute().inset_0().child(body).children(side);
                 if !controls.toolbar.is_empty() {
@@ -242,7 +253,7 @@ impl EditorView {
                 (body.into_any_element(), controls.hints, popups)
             }
         };
-        WindowParts { body, toolbar, tabbed, hints, popups, text_shown }
+        WindowParts { body, tabs, toolbar, hints, popups, text_shown }
     }
 }
 
@@ -330,11 +341,6 @@ fn render_shown_elsewhere(owner: WindowId, cx: &mut Context<EditorView>) -> AnyE
     let notice = div().size_full().flex().items_center().justify_center().ui();
     let notice = notice.text(font::ui_size(), color::fg_dim()).child("Shown in another window");
     notice.on_press(cx, move |view, cx| view.select_clicked(owner, cx)).into_any_element()
-}
-
-/// Rows laid out in the top `height` of the window, clear of the pane under them.
-fn above_pane(rows: impl IntoElement, height: Pixels) -> AnyElement {
-    div().absolute().top_0().left_0().right_0().h(height).child(rows).into_any_element()
 }
 
 #[cfg(test)]

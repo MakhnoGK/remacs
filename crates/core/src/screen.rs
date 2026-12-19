@@ -12,6 +12,9 @@ use crate::status::Tone;
 pub struct Screen {
     /// Top to bottom, as many as fit.
     pub rows: Vec<ScreenRow>,
+    /// Scrolled past right above the rows, top to bottom: as many as `ScreenSize::above`
+    /// asks for and there are.
+    pub past: Vec<ScreenRow>,
     pub cursor: Option<ScreenCursor>,
     /// Over the bottom of the rows, e.g. that the program ended.
     pub banner: Option<ScreenBanner>,
@@ -135,6 +138,9 @@ pub struct ScreenNotice {
 pub struct ScreenSize {
     pub columns: usize,
     pub rows: usize,
+    /// Rows scrolled past wanted over the top one, drawn under the window's capsules; not
+    /// the program's.
+    pub above: usize,
 }
 
 /// Pixels between a screen's edges and its cells, on each side.

@@ -19,7 +19,7 @@ TermShared, TermCopy, TermShell, TermStates)
   copy mode, search bar; the app lays the runs out at their columns). The label is a
   name given by `C-x r`, else the program's title (`user@host:` cut, directories
   shortened as fish's `prompt_pwd`), else the shell's directory. Chips list the
-  terminals: in the panel's toolbar, or in the title bar over one in the window; running,
+  terminals: in the panel's toolbar, or in a capsule over one in the window (ADR 0097); running,
   exited (code), new output and bell show on them; `+N` lists those that do not fit.
 - **Panel or window** (user's choice: both, default in config): `open-in = "panel" |
   "buffer"`. ⌘↩ moves the terminal between the two without restarting it; moved to the
@@ -36,7 +36,8 @@ TermShared, TermCopy, TermShell, TermStates)
   `keys.toml`: `C-\`` and `M-<f12>` show, focus or hide; `s-t` new; `s-RET` panel ⇄
   window; `s-{`/`s-}` previous/next; while a terminal has the keys: `C-x k` close,
   `C-x r` rename, `C-x C-b` list, `C-x [` copy mode, `s-f` search, `s-c` copy the
-  mouse's selection, `s-v` paste (bracketed when asked), `s-k` clear, `s-<up>`/`s-<down>`
+  mouse's selection, `s-v` paste (bracketed when asked), `s-k` clear (ADR 0097),
+  `s-<up>`/`s-<down>`
   previous/next command.
 - **Copy mode** reads the scrollback with Emacs keys on alacritty's vi cursor: `C-n`
   `C-p` `C-f` `C-b`, `M-f`/`M-b` (words end at punctuation, not at `/ . - _ ~`),

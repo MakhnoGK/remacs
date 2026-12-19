@@ -14,7 +14,7 @@ use super::*;
 use crate::terminals::{in_panel, in_window};
 
 const WAIT: Duration = Duration::from_secs(10);
-const SIZE: ScreenSize = ScreenSize { columns: 80, rows: 12 };
+const SIZE: ScreenSize = ScreenSize { columns: 80, rows: 12, above: 0 };
 
 fn editor(terminal_toml: &str) -> Editor {
     let mut editor =
@@ -47,9 +47,13 @@ fn type_text(editor: &mut Editor, text: &str) {
 
 /// The terminal shown: the window's, else the panel's.
 fn shown(editor: &Editor) -> Option<Screen> {
+    shown_in(editor, SIZE)
+}
+
+fn shown_in(editor: &Editor, size: ScreenSize) -> Option<Screen> {
     let id = in_window(editor).or_else(|| in_panel(editor))?;
     let name = terminals::buffer_name(editor, id)?;
-    editor.screen(&name, SIZE)
+    editor.screen(&name, size)
 }
 
 fn text(screen: &Screen) -> String {
@@ -315,6 +319,31 @@ fn the_marks_hide_while_a_program_draws_its_own_screen() {
     wait_for(&mut editor, "the program", |screen| text(screen).contains("tui") && !marked(screen));
     // Left the keys, but cleared the screen: no mark shows.
     wait_for(&mut editor, "no mark", |screen| text(screen).contains("clear") && !marked(screen));
+}
+
+#[test]
+fn rows_scrolled_past_show_above_until_cleared() {
+    // A shell that draws its prompt again on ^L, as sh may not.
+    let mut editor = editor("shell = \"bash\"\nargs = [\"--norc\", \"--noprofile\"]\n");
+    press(&mut editor, "C-`");
+    type_text(&mut editor, "seq 1 40\n");
+    wait_for(&mut editor, "the output", |screen| text(screen).lines().any(|line| line == "40"));
+    let above = ScreenSize { above: 3, ..SIZE };
+    let past_text = |editor: &Editor| {
+        let past = shown_in(editor, above).unwrap().past;
+        text(&Screen { rows: past, ..Screen::default() })
+    };
+    let screen = shown(&editor).unwrap();
+    assert_eq!(screen.rows.len(), SIZE.rows, "rows above are not the program's");
+    assert_eq!(past_text(&editor).lines().count(), 3);
+    let shown_text = text(&screen);
+    let prompt = shown_text.lines().rfind(|line| !line.is_empty()).unwrap().to_owned();
+    press(&mut editor, "s-k");
+    wait_for(&mut editor, "the prompt drawn again at the top", |screen| {
+        text(screen).lines().next() == Some(prompt.as_str())
+    });
+    let screen = shown_in(&editor, above).unwrap();
+    assert_eq!((screen.past, screen.above), (Vec::new(), false), "nothing scrolled past");
 }
 
 /// A terminal in the panel running `script` in sh, its buffer's name.

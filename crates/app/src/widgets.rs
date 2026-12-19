@@ -534,16 +534,42 @@ pub fn modified_dot() -> impl IntoElement {
     div().flex_none().size(px(7.0)).rounded_full().bg(rgb(color::warning())).shadow(glow)
 }
 
-/// A translucent floating bar over the bottom of the window, like the status pill.
+/// Of what sits in a pill: its items, chips and buttons.
+pub const PILL_ITEM_HEIGHT: f32 = 24.0;
+/// On each side of a pill item's content.
+pub const PILL_ITEM_PADDING: f32 = 8.0;
+/// Of chips and buttons, round as their pill and with corners concentric with its.
+pub const PILL_ITEM_RADIUS: f32 = PILL_ITEM_HEIGHT / 2.0;
+pub const KEY_CAP_HEIGHT: f32 = 20.0;
+const PILL_SHADOW_OFFSET: f32 = 4.0;
+const PILL_SHADOW_BLUR: f32 = 14.0;
+/// How far under a pill its shadow shows: gpui draws one out to three blur radii.
+pub const PILL_SHADOW_REACH: f32 = PILL_SHADOW_OFFSET + 3.0 * PILL_SHADOW_BLUR;
+
+/// A translucent floating bar as round as it is tall, over the window's top or bottom, like
+/// the title and the status pill: its items as far from its ends as from its top and bottom.
 pub fn pill() -> Div {
+    let height = glass::capsule_height();
     div()
         .row(2.0)
-        .p(px(3.0))
-        .rounded_fill(9.0, glass::pill())
+        .h(px(height))
+        // Inside its border.
+        .p(px(pill_inset() - 1.0))
+        .rounded_fill(height / 2.0, glass::pill())
         .glass_blur(glass::PILL_BLUR, 1.0)
         .bordered(glass::pill_border())
-        .shadow(vec![shadow(glass::shadow(0x59), 4.0, 14.0, 0.0)])
+        .shadow(vec![shadow(glass::shadow(0x59), PILL_SHADOW_OFFSET, PILL_SHADOW_BLUR, 0.0)])
         .status_text(color::fg_faint())
+}
+
+/// From a pill's edge to its items.
+pub fn pill_inset() -> f32 {
+    (glass::capsule_height() - PILL_ITEM_HEIGHT) / 2.0
+}
+
+/// An item of a pill, its children `gap` apart.
+pub fn pill_item(gap: f32) -> Div {
+    div().row(gap).bar(PILL_ITEM_HEIGHT, PILL_ITEM_PADDING)
 }
 
 pub fn pill_separator() -> Div {
@@ -560,7 +586,7 @@ pub fn kbd(key: &str, selected: bool) -> Div {
     div()
         .row(0.0)
         .flex_none()
-        .bar(20.0, 6.0)
+        .bar(KEY_CAP_HEIGHT, 6.0)
         .rounded(px(5.0))
         .bg(background)
         .bordered(glass::control_border())

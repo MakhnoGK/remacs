@@ -82,7 +82,7 @@ impl ScreenSource for TerminalScreens {
             commands: &terminal.commands,
             link: terminal.link.as_ref().map(|link| &link.cells),
         };
-        let (mut rows, cursor) = rows(&term, &overlay);
+        let (past, mut rows, cursor) = rows(&term, &overlay, size.above);
         if program_has_screen(*term.mode(), &terminal.commands) {
             rows.iter_mut().for_each(|row| row.mark = None);
         }
@@ -97,6 +97,7 @@ impl ScreenSource for TerminalScreens {
         let copying = terminal.copy.as_ref();
         Some(Screen {
             rows,
+            past,
             cursor,
             banner,
             notice: None,

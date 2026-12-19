@@ -39,7 +39,7 @@ use std::process::ExitCode;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt};
 use gpui::{
-    App, Application, Bounds, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, point,
+    App, Application, Bounds, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions,
     prelude::*, px, size,
 };
 use remacs_actions::ActionsPlugin;
@@ -173,7 +173,7 @@ fn main() -> ExitCode {
                 // Not drawn; macOS shows it in Mission Control and the Window menu.
                 title: Some("Remacs".into()),
                 appears_transparent: true,
-                traffic_light_position: Some(point(px(18.0), px(16.0))),
+                traffic_light_position: Some(ui.capsules.window_buttons()),
             }),
             // Blurred by the radius in the settings, not by the system's fixed material.
             window_background: ui.glass.window_background(),

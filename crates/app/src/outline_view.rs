@@ -22,8 +22,9 @@ use crate::preview_view::pane;
 use crate::table_view::{LIST_BOTTOM, clickable};
 use crate::widgets::{Scrolled, StyleExt, fade_scrolled, over, scrolled_by, shadow};
 
-const PANE_TOP: f32 = 56.0;
-const BANNER_TOP: f32 = 52.0;
+/// Under where a window's text starts, as are other tops.
+const PANE_TOP: f32 = 12.0;
+const BANNER_TOP: f32 = 8.0;
 const BANNER_HEIGHT: f32 = 44.0;
 const BANNER_GAP: f32 = 12.0;
 const PANE_SIDE: f32 = 16.0;

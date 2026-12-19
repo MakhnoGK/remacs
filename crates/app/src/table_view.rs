@@ -8,7 +8,6 @@ use remacs_core::{Action, Button, CellStyle, Column, Field, Mark, Notice, Row, R
 use remacs_theme::{color, font, glass};
 
 use crate::assets::CHEVRON_ICON;
-use crate::bottom_row;
 use crate::composition::Composition;
 use crate::display_line::DisplayLine;
 use crate::editor_view::EditorView;
@@ -19,7 +18,8 @@ use crate::widgets::{
     segment, segmented, shadow, state_letter, svg_icon, text_with_cursor,
 };
 
-const LIST_TOP: f32 = 52.0;
+/// Under where a window's text starts, as are other tops.
+const LIST_TOP: f32 = 8.0;
 const LIST_SIDE: f32 = 16.0;
 pub const LIST_BOTTOM: f32 = 60.0;
 const BAR_HEIGHT: f32 = 32.0;
@@ -102,7 +102,7 @@ pub const SIDE_ROOM: f32 = PREVIEW_GAP + PREVIEW_WIDTH;
 /// as the row, which keeps clear of it; `rise` higher while the row, on its way as the
 /// pane comes or goes, stands over where the rows end, lower while under it.
 pub fn down_to_the_row(side: Div, rise: Pixels) -> Div {
-    side.mb(px(bottom_row::BOTTOM - LIST_BOTTOM) + rise)
+    side.mb(px(glass::capsule_margin() - LIST_BOTTOM) + rise)
 }
 
 /// Whether a window this wide has room for a preview beside the rows.

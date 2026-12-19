@@ -503,6 +503,24 @@ pub mod glass {
         REGION_OPACITY.store(opacity.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 
+    static CAPSULE_MARGIN: AtomicU32 = AtomicU32::new(14.0f32.to_bits());
+    static CAPSULE_HEIGHT: AtomicU32 = AtomicU32::new(34.0f32.to_bits());
+
+    /// Pixels from the window's edges to the capsules, the pills over its top and bottom,
+    /// and to the pane.
+    pub fn capsule_margin() -> f32 {
+        f32::from_bits(CAPSULE_MARGIN.load(Ordering::Relaxed))
+    }
+
+    pub fn capsule_height() -> f32 {
+        f32::from_bits(CAPSULE_HEIGHT.load(Ordering::Relaxed))
+    }
+
+    pub fn set_capsules(margin: f32, height: f32) {
+        CAPSULE_MARGIN.store(margin.to_bits(), Ordering::Relaxed);
+        CAPSULE_HEIGHT.store(height.to_bits(), Ordering::Relaxed);
+    }
+
     pub const SURFACE_BLUR: f32 = 30.0;
     pub const SURFACE_SATURATION: f32 = 1.5;
     pub const SURFACE_RADIUS: f32 = 14.0;

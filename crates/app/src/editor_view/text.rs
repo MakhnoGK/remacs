@@ -14,10 +14,7 @@ use remacs_theme::font::CodeFont;
 use remacs_theme::{color, cursor, font, glass};
 
 use super::selection::{region_columns, region_shape};
-use super::{
-    EditorView, FOOTER_FADE_HEIGHT, MeasuredFonts, Metrics, ROW_MARGIN, ROW_RADIUS, TEXT_TOP,
-    placed,
-};
+use super::{EditorView, MeasuredFonts, Metrics, ROW_MARGIN, ROW_RADIUS, placed};
 use crate::assets::{CHEVRON_DOWN_ICON, CHEVRON_ICON, EXECUTION_POINT_ICON, LOGPOINT_ICON};
 use crate::display_line::{DisplayLine, display_width, slice_line};
 use crate::highlights::{Highlights, combine, face_style, swatch_style};
@@ -194,8 +191,13 @@ impl EditorView {
                 let left = metrics.char_width * column as f32;
                 // Hollow too while the pane has the keys, as the terminal's is while it has not.
                 let block = if selected && !self.editor.pane_focused() {
-                    cursor_cells.push((cell.clone(), cursor_text_style()));
-                    block_cursor()
+                    if !self.cursor_blink.shown {
+                        // Still placed: an input method's candidates follow it.
+                        div()
+                    } else {
+                        cursor_cells.push((cell.clone(), cursor_text_style()));
+                        block_cursor()
+                    }
                 } else {
                     hollow_cursor()
                 };
@@ -377,7 +379,8 @@ impl EditorView {
         (gutter.children(toggles).into_any_element(), counts)
     }
 
-    /// The window buffer's lines from the viewport on, with the popups placed over them.
+    /// The window buffer's lines from the viewport on, with the popups placed over them;
+    /// lines scrolled past go on, fading, through the window's fade room above them.
     pub(super) fn render_text(
         &mut self,
         window: &Window,
@@ -387,13 +390,15 @@ impl EditorView {
         let (frame, reserved) = (self.window_state.frame.size, self.window_state.reserved);
         // Point stays above the footer fade; lines under it are drawn but not counted.
         let line_height = px(self.text_font().line_height);
-        let text_height = frame.height - px(TEXT_TOP) - reserved;
-        let clear_rows =
-            ((text_height - px(FOOTER_FADE_HEIGHT)) / line_height).floor().max(1.0) as usize;
+        let text_inset = self.text_inset();
+        let text_height = frame.height - text_inset - reserved;
+        let clear_rows = ((text_height - text_inset) / line_height).floor().max(1.0) as usize;
         let drawn_rows = (text_height / line_height).ceil() as usize;
         self.editor.viewport.set_height(clear_rows);
-        // Only the top fade is over lines point can be on.
-        self.editor.viewport.margins = (1, 0);
+        // Without room above, the top fade is over the first line, which point keeps off.
+        let fade_room = self.window_state.fade_room;
+        let faded_above = fade_room > px(0.0);
+        self.editor.viewport.margins = (usize::from(!faded_above), 0);
         let gutter_width = self.gutter_width(metrics);
         let text_width =
             frame.width - self.window_state.text_left - px(2.0 * ROW_MARGIN + ROW_RADIUS);
@@ -408,8 +413,9 @@ impl EditorView {
         let top = self.advance_scroll(clear_rows, window);
         let shown_lines = self.editor.window_buffer().shown_lines();
         let first_row = top as usize;
+        let first_drawn = first_row.saturating_sub((fade_room / line_height).ceil() as usize);
         // One more for the line partly scrolled in at the bottom.
-        let drawn: Vec<usize> = (first_row..(first_row + drawn_rows + 1).min(shown_lines.rows()))
+        let drawn: Vec<usize> = (first_drawn..(first_row + drawn_rows + 1).min(shown_lines.rows()))
             .map(|row| shown_lines.line_at(row))
             .collect();
         // With the lines folds hide between them.
@@ -473,17 +479,20 @@ impl EditorView {
         self.window_state.more_on_right = continued.contains(&true);
         let changes =
             self.editor.line_changes(first_line..last_line).into_iter().filter_map(|changed| {
-                let shown = (first_line..last_line, &shown_lines, first_row);
+                let shown = (first_line..last_line, &shown_lines, first_drawn);
                 render_line_change(changed, shown, (text_left, metrics.digit_width), line_height)
             });
         let glass = rgba(glass::window_tint()).into();
-        let rows = div().relative().top(-line_height * top.fract()).column().children(lines);
+        let rows_top = fade_room - line_height * (top - first_drawn as f32);
+        let rows = div().relative().top(rows_top).column().children(lines);
         let rows = rows.children(changes).child(toggles);
-        // Over the top margin's line.
-        let top_fade = (top > 0.0).then(|| edge_fade(Edge::Top, line_height.into(), glass));
+        // Over the room above, else over the top margin's line.
+        let top_fade_height = if faded_above { fade_room } else { line_height };
+        let top_fade = (top > 0.0).then(|| edge_fade(Edge::Top, top_fade_height.into(), glass));
         let bottom_fade = (first_row + clear_rows < shown_lines.rows())
-            .then(|| edge_fade(Edge::Bottom, FOOTER_FADE_HEIGHT, glass));
-        let body = div().absolute().top(px(TEXT_TOP)).left(self.window_state.text_left).right_0();
+            .then(|| edge_fade(Edge::Bottom, text_inset.into(), glass));
+        let body = div().absolute().top(text_inset - fade_room);
+        let body = body.left(self.window_state.text_left).right_0();
         let body = body.bottom(reserved).overflow_hidden().child(rows);
         let body = body.children(top_fade).children(bottom_fade).into_any_element();
         (body, popups)

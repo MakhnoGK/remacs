@@ -1,3 +1,4 @@
+mod blink;
 mod chrome;
 mod input;
 mod mouse;
@@ -36,27 +37,23 @@ use crate::highlights::Highlights;
 use crate::menu_bar;
 use crate::minibuffer_view::draws_input;
 use crate::opening::open;
-use crate::pane_view::{PANE_BOTTOM, PANE_GAP, PaneChrome};
+use crate::pane_view::{PANE_GAP, PaneChrome, pane_margin};
 use crate::popup_view::DocumentationScroll;
 use crate::settings::{
-    BottomSettings, DiffSettings, DocumentationSettings, FoldsSettings, GlassSettings,
-    KeyboardSettings, MouseSettings, ProblemsSettings, PromptsSettings, ReadSettings,
-    ScrollSettings, SelectionSettings, SwatchesSettings, TransitionsSettings, UiSettings,
-    ZoomSettings, read_settings, report,
+    BottomSettings, CapsuleSettings, DiffSettings, DocumentationSettings, FoldsSettings,
+    GlassSettings, KeyboardSettings, MouseSettings, ProblemsSettings, PromptsSettings,
+    ReadSettings, ScrollSettings, SelectionSettings, SwatchesSettings, TransitionsSettings,
+    UiSettings, ZoomSettings, read_settings, report,
 };
 use crate::smooth_scroll::{Glide, SmoothScroll};
 use crate::table_view::SIDE_ROOM;
 use crate::text_zoom::TextZoom;
 use crate::transition::Retained;
-use crate::widgets::{Scrolled, StyleExt, code_font_features};
+use crate::widgets::{PILL_SHADOW_REACH, Scrolled, StyleExt, code_font_features};
+use blink::CursorBlink;
 use screen::ScreenArea;
 use windows::{lay_out, render_dividers};
 
-const TITLE_BAR_HEIGHT: f32 = 44.0;
-/// Over the status pill; point stays above it.
-const FOOTER_FADE_HEIGHT: f32 = 56.0;
-/// Right under the title bar: the top fade's line keeps the text off it.
-const TEXT_TOP: f32 = TITLE_BAR_HEIGHT;
 const ROW_MARGIN: f32 = 8.0;
 const ROW_RADIUS: f32 = 6.0;
 /// While a message is open whole: Emacs's copy and quit keys.
@@ -153,6 +150,9 @@ pub struct EditorView {
     /// The first key not yet drawn, while `logs.toml` asks for `frame-latency`.
     key_pressed_at: Option<Instant>,
     bottom: BottomSettings,
+    capsules: CapsuleSettings,
+    /// macOS's window buttons show in the frame's top left corner: not in full screen.
+    frame_buttons: bool,
     transitions: TransitionsSettings,
     surfaces: Surfaces,
     /// The echo area's message is shown whole above it, until the next key or click.
@@ -166,6 +166,7 @@ pub struct EditorView {
     prefix_timer: Option<Task<()>>,
     /// When the status's work is next drawn: a ring turning, or work due to show.
     spinner_timer: Option<(Instant, Task<()>)>,
+    cursor_blink: CursorBlink,
     window_handle: AnyWindowHandle,
     _activation: Subscription,
     _appearance: Subscription,
@@ -213,8 +214,10 @@ struct WindowState {
     showing_rows: bool,
     /// The window buffer was last drawn as a screen.
     showing_screen: bool,
-    /// Its title bar was last drawn with nothing in it.
+    /// Its header was last drawn with no chips or toolbar.
     bare_title_bar: bool,
+    /// Over the text's top: lines scrolled past go on, faded, under the capsules.
+    fade_room: Pixels,
 }
 
 /// What comes and goes over the editor, each kept to be drawn as it goes.
@@ -332,7 +335,10 @@ impl EditorView {
         })
         .detach();
         // Another app may have changed the clipboard while this window was in the background.
-        let activation = cx.observe_window_activation(window, |_, window, cx| {
+        let activation = cx.observe_window_activation(window, |view, window, cx| {
+            // The cursor stops blinking, shown, or starts again.
+            view.cursor_blink.restart();
+            cx.notify();
             if window.is_window_active() {
                 // KWin offers the clipboard only after the window has the keyboard.
                 cx.spawn(async move |view, cx| {
@@ -394,6 +400,8 @@ impl EditorView {
             screen_drawn: false,
             key_pressed_at: None,
             bottom,
+            capsules: ui.capsules,
+            frame_buttons: false,
             transitions: ui.transitions,
             surfaces: Surfaces::default(),
             message_open: false,
@@ -402,6 +410,7 @@ impl EditorView {
             prefix_since: None,
             prefix_timer: None,
             spinner_timer: None,
+            cursor_blink: CursorBlink::new(ui.cursor.blink()),
             window_handle: window.window_handle(),
             _activation: activation,
             _appearance: appearance,
@@ -415,6 +424,11 @@ impl EditorView {
         // Lets plugins pick up a file opened from the command line.
         view.editor.refresh();
         view
+    }
+
+    /// From the window's top and bottom to the text clear of the capsules there.
+    fn text_inset(&self) -> Pixels {
+        px(self.capsules.text_inset())
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -436,7 +450,9 @@ impl EditorView {
         self.prompts = read.ui.prompts;
         self.swatches = read.ui.swatches;
         self.selection = read.ui.selection;
+        self.cursor_blink.set_period(read.ui.cursor.blink());
         self.bottom = read.ui.bottom();
+        self.capsules = read.ui.capsules;
         self.transitions = read.ui.transitions;
         self.editor.message_log_mut().set_limit(self.bottom.echo.history);
         self.editor.set_settings(read.settings);
@@ -540,9 +556,11 @@ impl Render for EditorView {
             self.applied_appearance = Some(appearance);
         }
         self.follow_selection();
+        self.frame_buttons = cfg!(target_os = "macos") && !window.is_fullscreen();
+        self.blink_cursor(window.is_window_active(), cx);
         let shown_pane = self.editor.pane();
         let reserved =
-            px(shown_pane.as_ref().map_or(0.0, |pane| pane.height + PANE_BOTTOM + PANE_GAP));
+            px(shown_pane.as_ref().map_or(0.0, |pane| pane.height + pane_margin() + PANE_GAP));
         let frame_size = window.viewport_size();
         let layout = self.editor.layout().clone();
         let windows = layout.windows();
@@ -555,16 +573,17 @@ impl Render for EditorView {
         // Set as the window at the bottom right is drawn.
         self.side_beside = false;
         // Windows share what the pane and the bottom row leave.
-        let bottom = frame_size.height - reserved.max(px(FOOTER_FADE_HEIGHT));
+        let text_inset = self.text_inset();
+        let bottom = frame_size.height - reserved.max(text_inset);
         let area = Bounds::new(Point::default(), size(frame_size.width, bottom));
         let (mut areas, mut dividers) = (Vec::new(), Vec::new());
         lay_out(&layout, area, &mut areas, &mut dividers);
         let settings =
             self.editor.find_plugin_state::<WindowsSettings>().cloned().unwrap_or_default();
-        let header_height = settings.header_height;
+        let header_height = px(settings.header_height);
+        let text_top = text_inset;
         // The limits are of text: a window also has its title and line numbers.
-        let min_height =
-            px(self.text_font().line_height) * settings.min_lines as f32 + px(TEXT_TOP);
+        let min_height = px(self.text_font().line_height) * settings.min_lines as f32 + text_top;
         let metrics = self.metrics(window);
         let min_width = metrics.char_width * settings.min_columns as f32
             + self.gutter_width(metrics)
@@ -583,22 +602,26 @@ impl Render for EditorView {
             state.area = window_area;
             let at_top = window_area.origin.y == px(0.0);
             let at_bottom = window_area.bottom() == area.bottom();
-            // A window under another is drawn as one with a title bar, its top hidden
+            // A window under another is drawn as one at the frame's top, its top hidden
             // under the strip naming it; one over another as one with the bottom row
             // under it, hidden past its bottom.
-            // Elsewhere than on macOS, whose buttons it holds, a title bar with nothing in
-            // it is left out; that shows once the window is drawn, so the last drawing tells.
+            // Elsewhere than on macOS, whose buttons are at its top, a window alone with no
+            // capsule over it leaves their room to the text; that shows once the window is
+            // drawn, so the last drawing tells.
             let bare = cfg!(not(target_os = "macos")) && !split && state.bare_title_bar;
-            let title_height = px(match (at_top, bare) {
-                (true, true) => 0.0,
-                (true, false) => TITLE_BAR_HEIGHT,
+            let title_height = match (at_top, bare) {
+                (true, true) => px(0.0),
+                (true, false) => text_top,
                 (false, _) => header_height,
-            });
-            let hidden_top = px(TITLE_BAR_HEIGHT) - title_height;
+            };
+            let hidden_top = text_top - title_height;
+            let capsuled = at_top && !bare;
+            // Under the capsules text scrolled past goes on up to the frame's edge.
+            state.fade_room = if capsuled { text_top } else { px(0.0) };
             let below = window_area.bottom();
             let (clip_bottom, frame_bottom, reserved) = match at_bottom {
                 true => (frame_size.height, frame_size.height, reserved),
-                false => (below, below + px(FOOTER_FADE_HEIGHT), px(0.0)),
+                false => (below, below + text_inset, px(0.0)),
             };
             state.clip =
                 Bounds::from_corners(window_area.origin, point(window_area.right(), clip_bottom));
@@ -608,14 +631,14 @@ impl Render for EditorView {
             );
             state.reserved = reserved;
             let parts = self.render_window(&screen_owners, window, cx);
-            let bare_title_bar = parts.toolbar.is_none() && !parts.tabbed;
+            let bare_title_bar = parts.toolbar.is_none() && parts.tabs.is_none();
             if self.window_state.bare_title_bar != bare_title_bar {
                 self.window_state.bare_title_bar = bare_title_bar;
                 cx.notify();
             }
             let state = &self.window_state;
             let (clip, frame) = (state.clip, state.frame);
-            let header_parts = self.render_header(!parts.tabbed, split).children(parts.toolbar);
+            let header_parts = self.render_header(parts.tabs, parts.toolbar, split, capsuled);
             let body = placed(Bounds::new(point(px(0.0), -hidden_top), frame.size))
                 .when(id != selected, |body| body.opacity(settings.inactive_opacity));
             // The pane and the bottom row over a window's bottom take the mouse without
@@ -627,10 +650,17 @@ impl Render for EditorView {
             });
             let clipped = placed(clip).overflow_hidden().capture_any_mouse_down(select);
             bodies.push(clipped.child(body.child(parts.body)));
-            // A title bar's contents, centered on the strip that shows.
-            let header_size = size(clip.size.width, px(TITLE_BAR_HEIGHT));
-            let header = placed(Bounds::new(point(px(0.0), -hidden_top / 2.0), header_size));
-            let strip = Bounds::new(clip.origin, size(clip.size.width, title_height));
+            // Capsules a margin under the frame's top, their shadows not cut off; else the
+            // contents centered on the strip that shows.
+            let margin = px(self.capsules.margin);
+            let capsule_bottom = margin + px(self.capsules.height);
+            let (header_height, strip_height) = match capsuled {
+                true => (capsule_bottom + margin, capsule_bottom + px(PILL_SHADOW_REACH)),
+                false => (title_height, title_height),
+            };
+            let header =
+                placed(Bounds::new(Point::default(), size(clip.size.width, header_height)));
+            let strip = Bounds::new(clip.origin, size(clip.size.width, strip_height));
             headers.push(placed(strip).overflow_hidden().child(header.child(header_parts)));
             if id == selected {
                 let popups = div().absolute().inset_0().children(parts.popups);
@@ -743,6 +773,7 @@ impl Render for EditorView {
             .children(row_below_scrim)
             .children(scrim)
             .children(headers)
+            .children(self.render_window_buttons())
             .child(popups)
             .child(row_popups)
             .children(row_above_scrim)

@@ -91,6 +91,10 @@ blur = 60
 height = "line"
 # Pixels the block's corners are rounded by, in text, tables, prompts and terminals: 0 to 4.
 radius = 1
+# Milliseconds the cursor in text is shown, then as long hidden, while the window has the
+# keys; it shows again at once at each key and wherever point moves. 0 to 5000; 0 keeps it
+# shown. Prompts and terminals keep theirs steady.
+blink = 500
 
 [selection]
 # Pixels the region's corners are rounded by in text, its inside corners curved by as
@@ -224,6 +228,26 @@ thickness = 3
 
 # Whether completions naming a color show it in place of their kind.
 completion = true
+
+[capsules]
+# Pills as round as they are tall, alike over the window's top and bottom. The window has
+# no title bar: macOS's window buttons, the window's title, a terminal's chips and
+# toolbars sit in capsules over its top, the echo area, the keys and the status over its
+# bottom, and text and terminals go on under them, faded. The title drags the window; a
+# double click on it zooms it.
+
+# Pixels from the window's top, sides and bottom to the capsules, and to the pane under
+# the text: 4 to 32.
+margin = 14
+
+# Pixels the capsules are tall: 28 to 48. What sits in one, 24 tall, is as far from its
+# ends as from its top and bottom, as macOS's window buttons, 14 across, are in theirs;
+# the buttons move to a new margin or height once Remacs starts again.
+height = 34
+
+# Pixels between the capsules and the text or terminal clear of them while nothing is
+# scrolled past: 0 to 32.
+text-gap = 10
 
 [transitions]
 # Milliseconds the pane under the text (terminal, debugger), prompts and popups take to
