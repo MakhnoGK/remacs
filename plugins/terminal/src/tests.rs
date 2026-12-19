@@ -337,7 +337,7 @@ fn rows_scrolled_past_show_above_until_cleared() {
     assert_eq!(screen.rows.len(), SIZE.rows, "rows above are not the program's");
     assert_eq!(past_text(&editor).lines().count(), 3);
     let shown_text = text(&screen);
-    let prompt = shown_text.lines().filter(|line| !line.is_empty()).last().unwrap().to_owned();
+    let prompt = shown_text.lines().rfind(|line| !line.is_empty()).unwrap().to_owned();
     press(&mut editor, "s-k");
     wait_for(&mut editor, "the prompt drawn again at the top", |screen| {
         text(screen).lines().next() == Some(prompt.as_str())
