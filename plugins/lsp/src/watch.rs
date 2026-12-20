@@ -10,7 +10,7 @@ use std::rc::{Rc, Weak};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use std::{fs, mem, thread};
+use std::{fs, iter, mem, thread};
 
 use globset::{GlobBuilder, GlobMatcher};
 use lsp_types::notification::{DidChangeWatchedFiles, Notification};
@@ -36,9 +36,17 @@ pub(crate) fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The globs a server registered, by registration id, each with the changes it wants.
+/// A registered glob, the changes it wants, and the directory its fixed start names, if
+/// absolute.
+type RegisteredGlob = (GlobMatcher, WatchKind, Option<PathBuf>);
+
+/// The globs a server registered, by registration id.
 #[derive(Default)]
-pub(crate) struct Registered(Vec<(String, Vec<(GlobMatcher, WatchKind)>)>);
+pub(crate) struct Registered {
+    registrations: Vec<(String, Vec<RegisteredGlob>)>,
+    /// Counts the changes, to tell when the directories to watch may have changed.
+    changes: u64,
+}
 
 pub(crate) type SharedRegistered = Arc<Mutex<Registered>>;
 
@@ -56,23 +64,29 @@ impl Registered {
             };
             let globs = (options.watchers.into_iter())
                 .filter_map(|watcher| {
-                    let pattern = match watcher.glob_pattern {
-                        GlobPattern::String(pattern) => pattern,
+                    let (pattern, base) = match watcher.glob_pattern {
+                        GlobPattern::String(pattern) => {
+                            let base = fixed_start(&pattern);
+                            (pattern, base)
+                        }
                         GlobPattern::Relative(relative) => {
                             let base = match &relative.base_uri {
                                 OneOf::Left(folder) => &folder.uri,
                                 OneOf::Right(uri) => uri,
                             };
                             let base = uri::to_path(base)?;
-                            let base = globset::escape(&base.to_string_lossy());
-                            format!("{base}/{}", relative.pattern)
+                            let escaped = globset::escape(&base.to_string_lossy());
+                            (format!("{escaped}/{}", relative.pattern), Some(base))
                         }
                     };
-                    Some((glob(&pattern)?, watcher.kind.unwrap_or(WatchKind::all())))
+                    Some((glob(&pattern)?, watcher.kind.unwrap_or(WatchKind::all()), base))
                 })
                 .collect();
             let id = registration["id"].as_str().unwrap_or_default().to_owned();
-            self.0.push((id, globs));
+            // rust-analyzer registers again under the same id when its workspace reloads.
+            self.registrations.retain(|(known, _)| *known != id);
+            self.registrations.push((id, globs));
+            self.changes += 1;
         }
     }
 
@@ -80,14 +94,55 @@ impl Registered {
     pub(crate) fn unregister(&mut self, params: &Value) {
         // Misspelt so in the protocol.
         for gone in params["unregisterations"].as_array().into_iter().flatten() {
-            self.0.retain(|(id, _)| gone["id"] != *id);
+            self.registrations.retain(|(id, _)| gone["id"] != *id);
+            self.changes += 1;
         }
     }
 
-    fn wants(&self, path: &Path, kind: WatchKind) -> bool {
-        (self.0.iter().flat_map(|(_, globs)| globs))
-            .any(|(glob, kinds)| kinds.contains(kind) && glob.is_match(path))
+    fn globs(&self) -> impl Iterator<Item = &RegisteredGlob> {
+        self.registrations.iter().flat_map(|(_, globs)| globs)
     }
+
+    fn wants(&self, path: &Path, kind: WatchKind) -> bool {
+        self.globs().any(|(glob, kinds, _)| kinds.contains(kind) && glob.is_match(path))
+    }
+
+    /// The directories the globs lie in, where they name them.
+    fn bases(&self) -> impl Iterator<Item = &Path> {
+        self.globs().filter_map(|(_, _, base)| base.as_deref())
+    }
+}
+
+/// The directory a glob's fixed start names, if absolute: `/a/b` of `/a/b/**/*.rs`.
+fn fixed_start(pattern: &str) -> Option<PathBuf> {
+    let has_glob = |text: &str| text.contains(['*', '?', '[', '{']);
+    // shortcut: a whole path is not watched, as rust-analyzer's own config directory,
+    // whose parent is all of `~/Library/Application Support`; watch such a path alone,
+    // not recursively, if missed.
+    if !has_glob(pattern) {
+        return None;
+    }
+    let directory =
+        Path::new(pattern).ancestors().find(|directory| !has_glob(&directory.to_string_lossy()))?;
+    directory.is_absolute().then(|| directory.to_path_buf())
+}
+
+/// Those of `directories` not inside another of them.
+fn outermost(mut directories: Vec<PathBuf>) -> Vec<PathBuf> {
+    // Sorted, a directory comes right before those inside it.
+    directories.sort();
+    let mut kept: Vec<PathBuf> = Vec::new();
+    for directory in directories {
+        if !kept.last().is_some_and(|last| directory.starts_with(last)) {
+            kept.push(directory);
+        }
+    }
+    kept
+}
+
+/// `path` as the system names it, e.g. macOS's `/private/var`.
+fn canonical(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// `*` within a name, `**` across directories, as LSP globs go.
@@ -105,8 +160,22 @@ struct Route {
     canonical: PathBuf,
     /// Relative to the root.
     config: Vec<GlobMatcher>,
+    /// Directories outside the root the server registered for, as it and the system name
+    /// them; e.g. rust-analyzer's path dependency in `../shared`.
+    outside: Vec<(PathBuf, PathBuf)>,
     registered: SharedRegistered,
     replies: SharedReplies,
+}
+
+impl Route {
+    /// `path` as the server names it, if in the root or a directory outside it.
+    fn place(&self, path: &Path) -> Option<PathBuf> {
+        let outside = self.outside.iter().map(|(named, canonical)| (named, canonical));
+        iter::once((&self.root, &self.canonical)).chain(outside).find_map(|(named, canonical)| {
+            let relative = path.strip_prefix(canonical).or_else(|_| path.strip_prefix(named));
+            Some(named.join(relative.ok()?))
+        })
+    }
 }
 
 /// Between the editor and the watch's thread.
@@ -124,15 +193,18 @@ struct Shared {
     appeared: HashSet<(&'static str, PathBuf)>,
 }
 
-/// Watches the project roots of the running servers.
+/// Watches the project roots of the running servers, and the directories outside them
+/// they registered for.
 #[derive(Default)]
 pub(crate) struct ProjectWatch {
     shared: Arc<Mutex<Shared>>,
     /// None while no server runs, which ends its thread.
     watcher: Option<RecommendedWatcher>,
-    roots: HashSet<PathBuf>,
+    watched: HashSet<PathBuf>,
     /// The clients routed to, to tell when those running change.
     clients: Vec<Weak<Client>>,
+    /// Their registrations' changes, summed, to tell when those change.
+    registrations: u64,
 }
 
 /// Post-command hook: restarts the servers whose config files changed, has those whose
@@ -162,12 +234,16 @@ pub(crate) fn sync(editor: &mut Editor, servers: &[LanguageServer]) {
     follow(editor, servers);
 }
 
-/// Routes changes to the servers running now, if they changed since the last call.
+/// Routes changes to the servers running now, if they or their registrations changed
+/// since the last call.
 fn follow(editor: &mut Editor, servers: &[LanguageServer]) {
     let notifier = editor.notifier();
     let mut watch = mem::take(editor.plugin_state::<ProjectWatch>());
     let clients = editor.plugin_state::<Clients>();
-    let unchanged = clients.running_servers().count() == watch.clients.len()
+    let registrations =
+        clients.running_servers().map(|(_, _, client)| lock(&client.listener().0).changes).sum();
+    let unchanged = registrations == watch.registrations
+        && clients.running_servers().count() == watch.clients.len()
         && clients.running_servers().all(|(_, _, client)| {
             watch.clients.iter().any(|known| known.as_ptr() == Rc::as_ptr(client))
         });
@@ -175,16 +251,31 @@ fn follow(editor: &mut Editor, servers: &[LanguageServer]) {
         *editor.plugin_state::<ProjectWatch>() = watch;
         return;
     }
+    watch.registrations = registrations;
     let routes: Vec<Route> = clients
         .running_servers()
         .map(|(name, root, client)| {
             let server = servers.iter().find(|server| server.name == name);
             let (registered, replies) = client.listener();
+            // shortcut: a directory holding the root, like `/` of `/**/*.rs`, is left
+            // unwatched, so its files outside the root are never told; watch it alone,
+            // not recursively, if a server is seen to need that.
+            let outside = (lock(&registered).bases())
+                .filter(|base| !base.starts_with(root) && !root.starts_with(base))
+                .map(Path::to_path_buf)
+                .collect();
+            let outside = (outermost(outside).into_iter())
+                .map(|base| {
+                    let canonical = canonical(&base);
+                    (base, canonical)
+                })
+                .collect();
             Route {
                 name,
                 root: root.to_path_buf(),
-                canonical: fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
+                canonical: canonical(root),
                 config: server.map(config_globs).unwrap_or_default(),
+                outside,
                 registered,
                 replies,
             }
@@ -196,24 +287,27 @@ fn follow(editor: &mut Editor, servers: &[LanguageServer]) {
         .collect();
     watch.clients = clients.running_servers().map(|(_, _, client)| Rc::downgrade(client)).collect();
     // shortcut: only running servers' roots are watched, so a first config file in a
-    // project where no server runs yet starts nothing until `lsp-restart`, and a registered
-    // glob outside the root (rust-analyzer's path dependency in `../shared`) is never
-    // told; watch those directories too if that is missed.
-    let roots: HashSet<PathBuf> = routes.iter().map(|route| route.root.clone()).collect();
-    if roots.is_empty() {
+    // project where no server runs yet starts nothing until `lsp-restart`; watch the roots
+    // of open files too if that is missed.
+    let directories = routes.iter().flat_map(|route| {
+        iter::once(route.root.clone()).chain(route.outside.iter().map(|(named, _)| named.clone()))
+    });
+    let watched: HashSet<PathBuf> = outermost(directories.collect()).into_iter().collect();
+    if watched.is_empty() {
         watch.watcher = None;
     } else if watch.watcher.is_none() {
-        watch.roots.clear();
+        watch.watched.clear();
         match start(&watch.shared, notifier) {
             Ok(watcher) => watch.watcher = Some(watcher),
             Err(error) => editor.set_error(format!("Watching projects for servers: {error}")),
         }
     }
     if let Some(watcher) = &mut watch.watcher {
-        // A root gone meanwhile stays unwatched; its servers have nothing left to hear of.
-        rewatch(watcher, &watch.roots, &roots, RecursiveMode::Recursive);
+        // A directory gone meanwhile stays unwatched; its servers have nothing left to
+        // hear of.
+        rewatch(watcher, &watch.watched, &watched, RecursiveMode::Recursive);
     }
-    watch.roots = roots;
+    watch.watched = watched;
     let mut shared = lock(&watch.shared);
     (shared.routes, shared.waiting) = (routes, waiting);
     drop(shared);
@@ -286,16 +380,15 @@ fn route(shared: &mut Shared, changed: HashMap<PathBuf, bool>) -> bool {
     for route in &shared.routes {
         let mut told = Vec::new();
         for (path, (kind, change)) in &changed {
-            let Ok(relative) =
-                path.strip_prefix(&route.canonical).or_else(|_| path.strip_prefix(&route.root))
-            else {
-                continue;
-            };
-            let path = route.root.join(relative);
-            if lock(&route.registered).wants(&path, *kind) {
+            let Some(path) = route.place(path) else { continue };
+            let told_of = lock(&route.registered).wants(&path, *kind);
+            if told_of {
                 told.push(FileEvent::new(uri::from_path(&path), *change));
-            } else if route.config.iter().any(|glob| glob.is_match(relative)) {
-                shared.restarts.insert((route.name, route.root.clone()), path);
+            }
+            // Config files are named from the root.
+            let Ok(relative) = path.strip_prefix(&route.root) else { continue };
+            if !told_of && route.config.iter().any(|glob| glob.is_match(relative)) {
+                shared.restarts.insert((route.name, route.root.clone()), path.clone());
             }
             if *kind == WatchKind::Delete {
                 continue;
@@ -362,6 +455,39 @@ mod tests {
         assert!(wants(&registered, "Cargo.toml", WatchKind::Change));
     }
 
+    fn bases(registered: &Registered) -> Vec<PathBuf> {
+        registered.bases().map(Path::to_path_buf).collect()
+    }
+
+    #[test]
+    fn registering_an_id_again_replaces_it_and_globs_name_their_directories() {
+        let root = Path::new("/project");
+        let mut registered = registered(root);
+        assert_eq!(bases(&registered), [root, root]);
+        let changes = registered.changes;
+        registered.register(&json!({ "registrations": [
+            { "id": "rs", "method": "workspace/didChangeWatchedFiles", "registerOptions": {
+                "watchers": [
+                    { "globPattern": "/shared/**/*.rs" },
+                    { "globPattern": "/shared/src/*.{rs,md}" },
+                    { "globPattern": "/home/Library/Application Support/rust-analyzer" },
+                    { "globPattern": "**/*.md" },
+                ] } },
+        ] }));
+        assert_eq!(registered.changes, changes + 1);
+        assert!(!registered.wants(&root.join("src/main.rs"), WatchKind::Change));
+        assert!(registered.wants(Path::new("/shared/src/lib.rs"), WatchKind::Change));
+        let expected = [root, Path::new("/shared"), Path::new("/shared/src")];
+        assert_eq!(bases(&registered), expected);
+    }
+
+    #[test]
+    fn only_the_outermost_directories_are_watched() {
+        let paths = |all: &[&str]| all.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let all = paths(&["/a/b", "/ab", "/a", "/a/b/c", "/c"]);
+        assert_eq!(outermost(all), paths(&["/a", "/ab", "/c"]));
+    }
+
     #[test]
     fn config_globs_take_alternatives_and_stay_in_their_directory() {
         let matches = |pattern, path| glob(pattern).unwrap().is_match(Path::new(path));
@@ -379,10 +505,44 @@ mod tests {
             root: root.to_path_buf(),
             canonical: fs::canonicalize(root).unwrap(),
             config: vec![glob("rust-analyzer.toml").unwrap(), glob("**/Cargo.toml").unwrap()],
+            outside: Vec::new(),
             registered: Arc::new(Mutex::new(registered(root))),
             replies: Arc::new(Mutex::new(Some(sender))),
         };
         (route, told)
+    }
+
+    fn register_rust_files_in(registered: &SharedRegistered, directory: &Path) {
+        lock(registered).register(&json!({ "registrations": [
+            { "id": "outside", "method": "workspace/didChangeWatchedFiles", "registerOptions": {
+                "watchers": [{ "globPattern": format!("{}/**/*.rs", directory.display()) }] } },
+        ] }));
+    }
+
+    #[test]
+    fn files_in_a_registered_directory_outside_the_root_are_told_of() {
+        let root = temporary_root("outside-app");
+        let dependency = temporary_root("outside-dependency");
+        fs::write(dependency.join("src/lib.rs"), "").unwrap();
+        fs::write(dependency.join("Cargo.toml"), "").unwrap();
+        let (mut server, told) = route_for(&root);
+        register_rust_files_in(&server.registered, &dependency);
+        server.outside = vec![(dependency.clone(), canonical(&dependency))];
+        let mut shared = Shared { routes: vec![server], ..Shared::default() };
+        // As macOS reports them, under `/private`.
+        let reported = canonical(&dependency);
+        let changed = HashMap::from([
+            (reported.join("src/lib.rs"), false),
+            (reported.join("Cargo.toml"), false),
+        ]);
+        assert!(!route(&mut shared, changed), "config files count in the root only");
+        let Ok(Outgoing::WatchedFiles { changes }) = told.try_recv() else {
+            panic!("the server is told");
+        };
+        let lib = uri::from_path(&dependency.join("src/lib.rs"));
+        assert_eq!(changes, [FileEvent::new(lib, FileChangeType::CHANGED)]);
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&dependency).unwrap();
     }
 
     #[test]
@@ -522,6 +682,23 @@ mod tests {
         assert!(first.upgrade().is_none(), "the old server is gone");
         assert!(running(&mut editor).upgrade().is_some(), "a new one runs");
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_directory_outside_the_root_is_watched_once_registered() {
+        let (mut editor, _notified, root) = editor_on(&PLUGIN, "outside-watch");
+        let dependency = temporary_root("outside-watched");
+        let watched = |editor: &mut Editor| editor.plugin_state::<ProjectWatch>().watched.clone();
+        let before = watched(&mut editor);
+        assert_eq!(before.len(), 1);
+        let clients = editor.plugin_state::<Clients>();
+        let (registered, _) = clients.running().next().unwrap().1.listener();
+        register_rust_files_in(&registered, &dependency);
+        editor.refresh();
+        let expected: HashSet<_> = before.into_iter().chain([dependency.clone()]).collect();
+        assert_eq!(watched(&mut editor), expected);
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&dependency).unwrap();
     }
 
     static DECLINING: LspPlugin = LspPlugin::new(

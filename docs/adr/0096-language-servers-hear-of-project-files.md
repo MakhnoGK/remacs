@@ -37,10 +37,11 @@ Status: accepted, 2026-11-09 (issue #186)
   config file of another server appearing or changing there, like a first
   `tailwind.config.js`, has that server's `when` looked at again for the files under
   that root, so it starts if it now holds (issue #236).
-- Files outside the project root are never told, though a server registers for them,
-  like rust-analyzer for a path dependency in `../shared`; that server watched them
-  itself before it left watching to remacs. Watching the fixed start of each
-  registered glob that lies outside the root would cover them.
+- Outside the project root, only the directories registered globs start with are
+  watched (issue #235), like rust-analyzer's `{base}/**/*.rs` for a path dependency in
+  `../shared`; a glob whose fixed start holds the root, like `/**/*.rs`, is not watched
+  outside it. A registration again under the same id, as rust-analyzer's on a workspace
+  reload, replaces the earlier one.
 - Changes are matched against every registered glob; a server registering for
   `node_modules` hears of a whole `npm install` in one notification, as with any
   client without exclusions.

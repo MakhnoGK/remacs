@@ -1620,12 +1620,15 @@ impl Reader {
                 (self.notifier)();
                 Value::Null
             }
+            // The editor watches the directories they name.
             RegisterCapability::METHOD => {
                 watch::lock(&self.registered).register(params);
+                (self.notifier)();
                 Value::Null
             }
             UnregisterCapability::METHOD => {
                 watch::lock(&self.registered).unregister(params);
+                (self.notifier)();
                 Value::Null
             }
             InlayHintRefreshRequest::METHOD => {
