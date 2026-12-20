@@ -2,13 +2,15 @@
 //!
 //! Settings are split into files, one section each: `config/ui.toml` is the `ui` section.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{
+    Event, EventKind, PathOp, RecommendedWatcher, RecursiveMode, WatchPathConfig, Watcher,
+};
 use serde::de::DeserializeOwned;
 
 /// `$XDG_CONFIG_HOME/remacs`, else `~/.config/remacs`.
@@ -77,6 +79,26 @@ pub fn watch(
     // watched, not the files.
     watcher.watch(dir, RecursiveMode::NonRecursive)?;
     Ok(watcher)
+}
+
+/// Moves `watcher` from the directories in `from` to those in `to` in one batch, which
+/// FSEvents applies with one stream restart. A directory it cannot watch or unwatch, e.g.
+/// one gone meanwhile, is skipped.
+pub fn rewatch(
+    watcher: &mut impl Watcher,
+    from: &HashSet<PathBuf>,
+    to: &HashSet<PathBuf>,
+    mode: RecursiveMode,
+) {
+    let gone = from.difference(to).cloned().map(PathOp::Unwatch);
+    let added =
+        to.difference(from).map(|dir| PathOp::Watch(dir.clone(), WatchPathConfig::new(mode)));
+    let mut operations: Vec<PathOp> = gone.chain(added).collect();
+    // A failed operation stops the batch: the rest is applied again without it.
+    while let Err(failed) = watcher.update_paths(operations) {
+        let Some(_) = failed.origin else { break };
+        operations = failed.remaining;
+    }
 }
 
 fn changes_settings(event: &Event) -> bool {
@@ -375,5 +397,27 @@ mod tests {
         let seen = changes.recv_timeout(std::time::Duration::from_secs(5));
         assert!(seen.is_ok());
         fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn rewatching_skips_a_directory_it_cannot_watch() {
+        let dir =
+            std::env::temp_dir().join(format!("remacs-config-{}-rewatch", std::process::id()));
+        let [first, second, missing] = ["first", "second", "missing"].map(|name| dir.join(name));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        let mut watcher = notify::recommended_watcher(|_| {}).unwrap();
+        let watched = |watcher: &RecommendedWatcher| -> HashSet<PathBuf> {
+            watcher.watched_paths().unwrap().into_iter().map(|watched| watched.path).collect()
+        };
+
+        let to = HashSet::from([first.clone(), missing.clone()]);
+        rewatch(&mut watcher, &HashSet::new(), &to, RecursiveMode::NonRecursive);
+        assert_eq!(watched(&watcher), HashSet::from([first.clone()]));
+
+        rewatch(&mut watcher, &to, &HashSet::from([second.clone()]), RecursiveMode::NonRecursive);
+        assert_eq!(watched(&watcher), HashSet::from([second]));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 ignore.workspace = true
 notify.workspace = true
+remacs-config.workspace = true
 remacs-core.workspace = true
 remacs-text.workspace = true
 serde.workspace = true
