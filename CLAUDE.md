@@ -77,7 +77,6 @@ Emacs-inspired IDE from scratch in Rust + gpui. Everything is a plugin.
   (`uses: owner/action@<sha> # v1.2.3`); Dependabot bumps both.
 - GitHub: the repo is `MakhnoGK/remacs`; run `gh` as the `MakhnoGK` account, which the
   active `gh` account may not be: `GH_TOKEN=$(gh auth token --user MakhnoGK) gh … -R MakhnoGK/remacs`.
-- After every completed action, re-index the repo with Cerebrium `code_index`.
 - The installed app is the Homebrew release (`/opt/homebrew/opt/remacs/Remacs.app`,
   `remacs` on the command line, from the tap `MakhnoGK/homebrew-remacs`): update it only
   when asked, with `brew upgrade remacs`. Do not run `cargo xtask install`: its launcher
