@@ -65,7 +65,7 @@ serde_json = "1"
 simdutf8 = "0.1"
 streaming-iterator = "0.1"
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
-trash = { version = "5.2", default-features = false }
+trash = { version = "5.4", default-features = false, features = ["freedesktop"] }
 tree-sitter = "0.27"
 tree-sitter-bash = "0.25"
 tree-sitter-c = "0.24"
