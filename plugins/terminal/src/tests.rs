@@ -407,11 +407,6 @@ fn reports_with_hooks(shell: &str, args: &str, files: &[(&str, &str)], prompt: &
     ));
     press(&mut editor, "C-`");
     wait_for_text(&mut editor, prompt);
-    if shell.ends_with("bash") {
-        type_text(&mut editor, "{ echo $BASH_VERSION; trap -p; declare -p PROMPT_COMMAND PS0; echo \"$-\"; ls /etc/profile.d; cat /etc/bash.bashrc; } >~/diag 2>&1\n");
-        thread::sleep(Duration::from_secs(2));
-        println!("DIAG:\n{}", fs::read_to_string(home.join("diag")).unwrap_or_default());
-    }
     type_text(&mut editor, "false\n");
     wait_for(&mut editor, "the mark", |screen| {
         screen.rows.iter().any(|row| row.mark.as_ref().is_some_and(|mark| mark.exit == Some(1)))
@@ -434,12 +429,9 @@ fn reports_with_hooks(shell: &str, args: &str, files: &[(&str, &str)], prompt: &
 #[test]
 fn zsh_and_bash_report_their_commands_through_injected_hooks() {
     reports_with_hooks("/bin/zsh", "[]", &[(".zshrc", "PS1='zrc> '\n")], "zrc>");
-    reports_with_hooks(
-        "/bin/bash",
-        "[\"--login\"]",
-        &[(".bash_profile", "PS1='bprofile> '\n")],
-        "bprofile>",
-    );
+    // As systemd's profile script on Ubuntu 26.04, whose array bash 5.1 and later runs whole.
+    let profile = "PS1='bprofile> '\nPROMPT_COMMAND=(: 'printf \"\"')\n";
+    reports_with_hooks("/bin/bash", "[\"--login\"]", &[(".bash_profile", profile)], "bprofile>");
 }
 
 #[test]

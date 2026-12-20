@@ -55,5 +55,11 @@ if [[ $- == *i* && -z $__remacs_hooked ]]; then
     }
 
     [[ -z $(builtin trap -p DEBUG) ]] && builtin trap '__remacs_preexec' DEBUG
-    PROMPT_COMMAND=$'__remacs_status\n'"${PROMPT_COMMAND}"$'\n__remacs_prompt'
+    # bash 5.1 and later run every element of an array, as systemd's profile script makes
+    # it; older ones run the first alone.
+    if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)); then
+        PROMPT_COMMAND=(__remacs_status "${PROMPT_COMMAND[@]}" __remacs_prompt)
+    else
+        PROMPT_COMMAND=$'__remacs_status\n'"${PROMPT_COMMAND}"$'\n__remacs_prompt'
+    fi
 fi
