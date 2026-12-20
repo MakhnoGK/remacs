@@ -30,6 +30,7 @@ jobs:
       # gpui compiles its Metal shaders at build time; Xcode 26 and later ship the Metal toolchain as a separate download.
       - name: Metal toolchain
         run: xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+      - run: cargo xtask test-grammars
       - run: cargo build
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -53,6 +54,7 @@ jobs:
           # The runner's group-writable zsh directories make Ubuntu's compinit ask before
           # the terminal tests' prompt.
           zsh -fc 'autoload -U compaudit; compaudit' 2>/dev/null | xargs -r sudo chmod g-w,o-w
+      - run: cargo xtask test-grammars
       - run: cargo build
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings

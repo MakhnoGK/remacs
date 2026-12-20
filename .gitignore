@@ -3,3 +3,5 @@
 /vendor/gpui/target
 /vendor/gpui/Cargo.lock
 .DS_Store
+# Downloaded by `cargo xtask test-grammars`.
+/plugins/languages/tests/grammars/*.wasm

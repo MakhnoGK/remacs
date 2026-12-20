@@ -193,7 +193,8 @@ fn a_downloaded_grammar_highlights_once_it_is_loaded() {
         env!("CARGO_MANIFEST_DIR"),
         "/../languages/tests/grammars/tree-sitter-git_rebase.wasm"
     );
-    std::fs::copy(fixture, installed.join("tree-sitter-git_rebase.wasm")).unwrap();
+    std::fs::copy(fixture, installed.join("tree-sitter-git_rebase.wasm"))
+        .expect("`cargo xtask test-grammars` downloads the fixture");
     remacs_tools::keep_tools_in(&mut editor, &home);
     let faces = wait_for(&mut editor, ("pick", Face::Keyword));
     assert_eq!(faces, [("pick".into(), Face::Keyword), ("1a2b3c4".into(), Face::Constant),]);

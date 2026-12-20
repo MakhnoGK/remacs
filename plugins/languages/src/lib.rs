@@ -60,7 +60,9 @@ mod tests {
                     "{}/tests/grammars/tree-sitter-{name}.wasm",
                     env!("CARGO_MANIFEST_DIR")
                 );
-                remacs_syntax::load_downloaded(name, path.as_ref()).unwrap();
+                remacs_syntax::load_downloaded(name, path.as_ref()).unwrap_or_else(|error| {
+                    panic!("{path}: {error}; `cargo xtask test-grammars` downloads it")
+                });
             }
         }
     }

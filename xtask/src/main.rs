@@ -21,13 +21,14 @@ const LINUX_ICON_SIZES: [u32; 7] = [16, 32, 48, 64, 128, 256, 512];
 /// In the bundle's Resources, where `view-third-party-notices` finds it.
 const NOTICES: &str = "THIRD-PARTY-NOTICES";
 const USAGE: &str =
-    "usage: cargo xtask <bundle | install | rollback | changelog [version] | grammars <dir>>
+    "usage: cargo xtask <bundle | install | rollback | changelog [version] | grammars <dir> | test-grammars>
   bundle     build target/bundle/Remacs.app; on Linux, target/bundle/remacs-<version>-<cpu>-linux
   install    bundle, then install it in ~/Applications and `remacs` in ~/.local/bin;
              on Linux, all of it under ~/.local
   rollback   swap the installed app with the one it replaced (macOS)
   changelog  write CHANGELOG.md from the history, what is untagged under `version`
-  grammars   build grammars.toml's grammars to WebAssembly in `dir`, with their licenses";
+  grammars   build grammars.toml's grammars to WebAssembly in `dir`, with their licenses
+  test-grammars  download the release's grammars the tests load, checked against SHA256SUMS";
 
 /// Builds grammars to WebAssembly; it fetches the WASI SDK it compiles with itself.
 const TREE_SITTER_CLI: &str = "tree-sitter-cli@0.27.1";
@@ -63,6 +64,7 @@ fn main() -> ExitCode {
         ["changelog"] => changelog(None),
         ["changelog", version] => changelog(Some(version)),
         ["grammars", dir] => grammars(Path::new(dir)),
+        ["test-grammars"] => test_grammars(),
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -418,7 +420,6 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Grammars {
-    #[allow(dead_code, reason = "named by the release, read by CI")]
     release: String,
     grammars: Vec<Grammar>,
 }
@@ -434,8 +435,7 @@ struct Grammar {
 /// `tree-sitter-<name>.wasm` and `.LICENSE` in `out` for each grammar, from its sources at
 /// its revision; their queries are left out, unread (ADR 0081).
 fn grammars(out: &Path) -> Result {
-    let list: Grammars = toml::from_str(&read(&root().join("plugins/languages/grammars.toml"))?)
-        .map_err(|error| format!("grammars.toml: {error}"))?;
+    let list = grammar_list()?;
     create(out)?;
     let out = out.canonicalize().map_err(|error| format!("{}: {error}", out.display()))?;
     let sources = root().join("target/grammar-sources");
@@ -467,6 +467,36 @@ fn grammars(out: &Path) -> Result {
         eprintln!("built {file}.wasm");
     }
     Ok(())
+}
+
+fn grammar_list() -> Result<Grammars> {
+    toml::from_str(&read(&root().join("plugins/languages/grammars.toml"))?)
+        .map_err(|error| format!("grammars.toml: {error}"))
+}
+
+/// The release's grammars the tests load, kept out of git so the repository holds no
+/// binaries; their `SHA256SUMS` is.
+fn test_grammars() -> Result {
+    let release = grammar_list()?.release;
+    let dir = root().join("plugins/languages/tests/grammars");
+    let sums = read(&dir.join("SHA256SUMS"))?;
+    let files: Vec<_> = sums.lines().filter_map(|line| line.split_whitespace().nth(1)).collect();
+    for file in &files {
+        run(Command::new("curl")
+            .args(["--fail", "--silent", "--show-error", "--location", "--output"])
+            .arg(dir.join(file))
+            .arg(format!(
+                "https://github.com/MakhnoGK/remacs/releases/download/grammars-{release}/{file}"
+            )))?;
+    }
+    run(Command::new("shasum").current_dir(&dir).args([
+        "-a",
+        "256",
+        "--check",
+        "--quiet",
+        "SHA256SUMS",
+    ]))
+    .inspect_err(|_| files.iter().for_each(|file| drop(fs::remove_file(dir.join(file)))))
 }
 
 /// Shows what the tool says on stderr (cargo's progress, anyone's errors), not its chatter.
