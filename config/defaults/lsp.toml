@@ -28,7 +28,8 @@ semantic-tokens = true
 
 # Milliseconds of quiet after a project's files change on disk before its servers hear of
 # it: the files a server registered for are told to it, and a change to one of its
-# `config-files` it did not register for restarts it. 0 to 5000.
+# `config-files` it did not register for restarts it, or starts it where it was not
+# running. 0 to 5000.
 watch-delay = 200
 
 # Whether rust-analyzer checks Rust files with cargo clippy rather than cargo check, in

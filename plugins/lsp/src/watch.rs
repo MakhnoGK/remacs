@@ -1,7 +1,8 @@
 //! Servers hearing of their projects' files changing on disk (ADR 0096): a server is told
 //! of the files it registered for (`workspace/didChangeWatchedFiles`), and restarted when
-//! one of its `config-files` it did not register for changes. One watch per project root,
-//! on a thread that sleeps until a file changes.
+//! one of its `config-files` it did not register for changes, and started where one of
+//! them appears for a server not running there. One watch per project root, on a thread
+//! that sleeps until a file changes.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -116,6 +117,11 @@ struct Shared {
     /// Servers to restart, by name and root, with the file that changed; until the editor
     /// takes them.
     restarts: HashMap<(&'static str, PathBuf), PathBuf>,
+    /// Every server with config files, by name, with their globs.
+    waiting: Vec<(&'static str, Vec<GlobMatcher>)>,
+    /// Servers not running at a watched root where one of their config files appeared,
+    /// by name and root; until the editor takes them.
+    appeared: HashSet<(&'static str, PathBuf)>,
 }
 
 /// Watches the project roots of the running servers.
@@ -129,14 +135,14 @@ pub(crate) struct ProjectWatch {
     clients: Vec<Weak<Client>>,
 }
 
-/// Post-command hook: restarts the servers whose config files changed, and watches the
-/// roots of those running.
+/// Post-command hook: restarts the servers whose config files changed, has those whose
+/// config files appeared tried again, and watches the roots of those running.
 pub(crate) fn sync(editor: &mut Editor, servers: &[LanguageServer]) {
     let delay = editor.plugin_state::<Clients>().settings().watch_delay();
-    let restarts = {
+    let (restarts, appeared) = {
         let mut shared = lock(&editor.plugin_state::<ProjectWatch>().shared);
         shared.delay = delay;
-        mem::take(&mut shared.restarts)
+        (mem::take(&mut shared.restarts), mem::take(&mut shared.appeared))
     };
     for ((name, root), file) in &restarts {
         // One that exited meanwhile stays stopped, as `report_exits` said.
@@ -145,8 +151,12 @@ pub(crate) fn sync(editor: &mut Editor, servers: &[LanguageServer]) {
             editor.set_done(format!("Restarted {name}: {file} changed"));
         }
     }
-    if !restarts.is_empty() {
-        // The next sync starts them again.
+    let mut again = !restarts.is_empty();
+    for (name, root) in &appeared {
+        again |= document::reconsider(editor, name, root);
+    }
+    if again {
+        // The next sync starts them.
         editor.notifier()();
     }
     follow(editor, servers);
@@ -174,19 +184,19 @@ fn follow(editor: &mut Editor, servers: &[LanguageServer]) {
                 name,
                 root: root.to_path_buf(),
                 canonical: fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
-                config: server
-                    .map_or(&[][..], |server| server.config_files)
-                    .iter()
-                    .filter_map(|pattern| glob(pattern))
-                    .collect(),
+                config: server.map(config_globs).unwrap_or_default(),
                 registered,
                 replies,
             }
         })
         .collect();
+    let waiting = (servers.iter())
+        .filter(|server| !server.config_files.is_empty())
+        .map(|server| (server.name, config_globs(server)))
+        .collect();
     watch.clients = clients.running_servers().map(|(_, _, client)| Rc::downgrade(client)).collect();
-    // shortcut: only running servers' roots are watched, so a first config file where its
-    // server was declined (`when`) starts nothing until `lsp-restart`, and a registered
+    // shortcut: only running servers' roots are watched, so a first config file in a
+    // project where no server runs yet starts nothing until `lsp-restart`, and a registered
     // glob outside the root (rust-analyzer's path dependency in `../shared`) is never
     // told; watch those directories too if that is missed.
     let roots: HashSet<PathBuf> = routes.iter().map(|route| route.root.clone()).collect();
@@ -204,8 +214,14 @@ fn follow(editor: &mut Editor, servers: &[LanguageServer]) {
         rewatch(watcher, &watch.roots, &roots, RecursiveMode::Recursive);
     }
     watch.roots = roots;
-    lock(&watch.shared).routes = routes;
+    let mut shared = lock(&watch.shared);
+    (shared.routes, shared.waiting) = (routes, waiting);
+    drop(shared);
     *editor.plugin_state::<ProjectWatch>() = watch;
+}
+
+fn config_globs(server: &LanguageServer) -> Vec<GlobMatcher> {
+    server.config_files.iter().filter_map(|pattern| glob(pattern)).collect()
 }
 
 fn start(shared: &Arc<Mutex<Shared>>, notifier: Notifier) -> notify::Result<RecommendedWatcher> {
@@ -252,10 +268,11 @@ fn gather(changed: &mut HashMap<PathBuf, bool>, event: notify::Result<Event>) {
     }
 }
 
-/// Tells each server of the changed files it registered for, and notes for a restart
-/// those whose other changed files include a config file; true when one is newly noted.
+/// Tells each server of the changed files it registered for, notes for a restart those
+/// whose other changed files include a config file, and notes the servers not running at
+/// a root where one of their config files is now; true when one is newly noted.
 fn route(shared: &mut Shared, changed: HashMap<PathBuf, bool>) -> bool {
-    let quiet = shared.restarts.is_empty();
+    let quiet = shared.restarts.is_empty() && shared.appeared.is_empty();
     let changed: Vec<_> = (changed.into_iter())
         .map(|(path, created)| {
             let kind = match (path.exists(), created) {
@@ -280,12 +297,22 @@ fn route(shared: &mut Shared, changed: HashMap<PathBuf, bool>) -> bool {
             } else if route.config.iter().any(|glob| glob.is_match(relative)) {
                 shared.restarts.insert((route.name, route.root.clone()), path);
             }
+            if *kind == WatchKind::Delete {
+                continue;
+            }
+            let runs_here =
+                |name| shared.routes.iter().any(|it| it.name == name && it.root == route.root);
+            for (name, globs) in &shared.waiting {
+                if globs.iter().any(|glob| glob.is_match(relative)) && !runs_here(*name) {
+                    shared.appeared.insert((name, route.root.clone()));
+                }
+            }
         }
         if !told.is_empty() {
             send_reply(&route.replies, Outgoing::WatchedFiles { changes: told });
         }
     }
-    quiet && !shared.restarts.is_empty()
+    quiet && !(shared.restarts.is_empty() && shared.appeared.is_empty())
 }
 
 #[cfg(test)]
@@ -400,6 +427,33 @@ mod tests {
     }
 
     #[test]
+    fn config_files_appearing_where_their_server_is_not_running_are_noted() {
+        let root = temporary_root("appear");
+        fs::write(root.join("tailwind.config.js"), "").unwrap();
+        fs::write(root.join("rust-analyzer.toml"), "").unwrap();
+        let (server, _told) = route_for(&root);
+        let waiting = |name, pattern| (name, vec![glob(pattern).unwrap()]);
+        let mut shared = Shared {
+            routes: vec![server],
+            waiting: vec![
+                waiting("tailwindcss", "tailwind.config.*"),
+                waiting("rust-analyzer", "rust-analyzer.toml"),
+                waiting("eslint", "eslint.config.*"),
+            ],
+            ..Shared::default()
+        };
+        let changed = HashMap::from([
+            (root.join("tailwind.config.js"), true),
+            (root.join("rust-analyzer.toml"), false),
+            (root.join("eslint.config.js"), false),
+            (PathBuf::from("/elsewhere/tailwind.config.js"), true),
+        ]);
+        assert!(route(&mut shared, changed));
+        assert_eq!(shared.appeared, HashSet::from([("tailwindcss", root.clone())]));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_changed_config_file_on_disk_wakes_the_editor_to_restart() {
         let root = temporary_root("disk");
         let (sender, notified) = mpsc::channel();
@@ -426,31 +480,76 @@ mod tests {
          config-files = [\"waiting.toml\"]\n",
     );
 
-    #[test]
-    fn a_server_restarts_for_its_project_when_its_config_file_changes() {
+    /// An editor with `plugin`, on a file in a new project root, and its wake-ups.
+    fn editor_on(plugin: &'static LspPlugin, test: &str) -> (Editor, Receiver<()>, PathBuf) {
         let (sender, notified) = mpsc::channel();
-        let mut editor = Editor::new(&[&PLUGIN]);
+        let mut editor = Editor::new(&[plugin]);
         editor.set_notifier(Arc::new(move || {
             let _ = sender.send(());
         }));
-        let root = temporary_root("restart");
+        let root = temporary_root(test);
         let file = root.join("notes.txt");
         editor.add_buffer(Buffer::new("notes.txt", Text::default(), "Fundamental").with_file(file));
         editor.refresh();
+        (editor, notified, root)
+    }
+
+    fn refresh_until(
+        editor: &mut Editor,
+        notified: &Receiver<()>,
+        done: impl Fn(&mut Editor) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(editor) {
+            notified.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+            editor.refresh();
+        }
+    }
+
+    #[test]
+    fn a_server_restarts_for_its_project_when_its_config_file_changes() {
+        let (mut editor, notified, root) = editor_on(&PLUGIN, "restart");
         let running = |editor: &mut Editor| {
             let clients = editor.plugin_state::<Clients>();
             clients.running().map(|(_, client)| Rc::downgrade(client)).next().unwrap()
         };
         let first = running(&mut editor);
         fs::write(root.join("waiting.toml"), "").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while editor.echo().as_deref() != Some("Restarted waiting: waiting.toml changed") {
-            notified.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
-            editor.refresh();
-        }
+        refresh_until(&mut editor, &notified, |editor| {
+            editor.echo().as_deref() == Some("Restarted waiting: waiting.toml changed")
+        });
         editor.refresh();
         assert!(first.upgrade().is_none(), "the old server is gone");
         assert!(running(&mut editor).upgrade().is_some(), "a new one runs");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    static DECLINING: LspPlugin = LspPlugin::new(
+        "[[servers]]\n\
+         name = \"running\"\n\
+         command = \"sh\"\n\
+         args = [\"-c\", \"cat > /dev/null\"]\n\
+         languages = { Fundamental = \"plaintext\" }\n\
+         [[servers]]\n\
+         name = \"waiting\"\n\
+         command = \"sh\"\n\
+         args = [\"-c\", \"cat > /dev/null\"]\n\
+         languages = { Fundamental = \"plaintext\" }\n\
+         when = { files = [\"waiting.toml\"] }\n\
+         config-files = [\"waiting.toml\"]\n",
+    );
+
+    #[test]
+    fn a_declined_server_starts_once_its_config_file_appears() {
+        let (mut editor, notified, root) = editor_on(&DECLINING, "appear-start");
+        let started = |editor: &mut Editor| {
+            let clients = editor.plugin_state::<Clients>();
+            clients.running_servers().map(|(name, _, _)| name).collect::<HashSet<_>>()
+        };
+        assert_eq!(started(&mut editor), HashSet::from(["running"]));
+        fs::write(root.join("waiting.toml"), "").unwrap();
+        refresh_until(&mut editor, &notified, |editor| started(editor).contains("waiting"));
+        assert_eq!(started(&mut editor), HashSet::from(["running", "waiting"]));
         fs::remove_dir_all(&root).unwrap();
     }
 }
