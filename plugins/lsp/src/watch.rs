@@ -17,7 +17,8 @@ use lsp_types::{
     DidChangeWatchedFilesRegistrationOptions, FileChangeType, FileEvent, GlobPattern, OneOf,
     WatchKind,
 };
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode};
+use remacs_config::rewatch;
 use remacs_core::{Editor, Notifier};
 use serde_json::Value;
 
@@ -199,15 +200,8 @@ fn follow(editor: &mut Editor, servers: &[LanguageServer]) {
         }
     }
     if let Some(watcher) = &mut watch.watcher {
-        let mut paths = watcher.paths_mut();
-        for gone in watch.roots.difference(&roots) {
-            let _ = paths.remove(gone);
-        }
         // A root gone meanwhile stays unwatched; its servers have nothing left to hear of.
-        for added in roots.difference(&watch.roots) {
-            let _ = paths.add(added, RecursiveMode::Recursive);
-        }
-        let _ = paths.commit();
+        rewatch(watcher, &watch.roots, &roots, RecursiveMode::Recursive);
     }
     watch.roots = roots;
     lock(&watch.shared).routes = routes;
@@ -296,6 +290,7 @@ fn route(shared: &mut Shared, changed: HashMap<PathBuf, bool>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use notify::Watcher;
     use remacs_core::Buffer;
     use remacs_text::Text;
     use serde_json::json;

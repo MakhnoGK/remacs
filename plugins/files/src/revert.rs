@@ -6,7 +6,8 @@ use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode};
+use remacs_config::rewatch;
 use remacs_core::{Buffer, CommandResult, Editor, Notifier, quote};
 
 use crate::project::abbreviate_home;
@@ -102,15 +103,13 @@ impl Watch {
             self.files.iter().filter_map(|file| file.parent().map(Path::to_path_buf)).collect();
         // Restarting the stream is what costs; switching buffers only reorders them.
         if directories != self.directories {
-            let mut watched = self.watcher.paths_mut();
-            for gone in self.directories.difference(&directories) {
-                let _ = watched.remove(gone);
-            }
             // A directory not there yet stays unwatched: its files are new, nobody else's.
-            for added in directories.difference(&self.directories) {
-                let _ = watched.add(added, RecursiveMode::NonRecursive);
-            }
-            let _ = watched.commit();
+            rewatch(
+                &mut self.watcher,
+                &self.directories,
+                &directories,
+                RecursiveMode::NonRecursive,
+            );
             self.directories = directories;
         }
         self.shared.lock().unwrap_or_else(PoisonError::into_inner).files =
