@@ -407,6 +407,11 @@ fn reports_with_hooks(shell: &str, args: &str, files: &[(&str, &str)], prompt: &
     ));
     press(&mut editor, "C-`");
     wait_for_text(&mut editor, prompt);
+    if shell.ends_with("bash") {
+        type_text(&mut editor, "{ echo $BASH_VERSION; trap -p; declare -p PROMPT_COMMAND PS0; echo \"$-\"; ls /etc/profile.d; cat /etc/bash.bashrc; } >~/diag 2>&1\n");
+        thread::sleep(Duration::from_secs(2));
+        println!("DIAG:\n{}", fs::read_to_string(home.join("diag")).unwrap_or_default());
+    }
     type_text(&mut editor, "false\n");
     wait_for(&mut editor, "the mark", |screen| {
         screen.rows.iter().any(|row| row.mark.as_ref().is_some_and(|mark| mark.exit == Some(1)))
