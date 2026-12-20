@@ -429,12 +429,9 @@ fn reports_with_hooks(shell: &str, args: &str, files: &[(&str, &str)], prompt: &
 #[test]
 fn zsh_and_bash_report_their_commands_through_injected_hooks() {
     reports_with_hooks("/bin/zsh", "[]", &[(".zshrc", "PS1='zrc> '\n")], "zrc>");
-    reports_with_hooks(
-        "/bin/bash",
-        "[\"--login\"]",
-        &[(".bash_profile", "PS1='bprofile> '\n")],
-        "bprofile>",
-    );
+    // As systemd's profile script on Ubuntu 26.04, whose array bash 5.1 and later runs whole.
+    let profile = "PS1='bprofile> '\nPROMPT_COMMAND=(: 'printf \"\"')\n";
+    reports_with_hooks("/bin/bash", "[\"--login\"]", &[(".bash_profile", profile)], "bprofile>");
 }
 
 #[test]
