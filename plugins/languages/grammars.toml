@@ -1,9 +1,10 @@
 # The grammars remacs downloads rather than builds in (ADR 0087). `cargo xtask grammars
 # <dir>` builds each to WebAssembly from its repository at `revision`, without the
 # repository's own queries (remacs writes its own, ADR 0081); CI's Grammars workflow
-# publishes them as the release `grammars-<release>`, and the tests load the copies in
-# tests/grammars/. A new revision or grammar makes a new release, which
-# GRAMMARS_RELEASE in src/grammars.rs then names.
+# publishes them as the release `grammars-<release>`, and the tests load the copies
+# `cargo xtask test-grammars` downloads into tests/grammars/. A new revision or grammar
+# makes a new release, which GRAMMARS_RELEASE in src/grammars.rs and
+# tests/grammars/SHA256SUMS then name.
 release = "1"
 
 [[grammars]]

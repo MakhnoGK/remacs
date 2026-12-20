@@ -27,7 +27,9 @@ on a user's Mac would need a C compiler and run its code unsandboxed.
 - **Queries stay in remacs** (user, 2026-10-24), written from each grammar's node types
   like the others; a new downloadable language therefore still comes with a remacs
   release. Tests load copies of the release's files from `plugins/languages/tests/grammars/`
-  and compile every query against them.
+  and compile every query against them. The copies stay out of git, so OpenSSF Scorecard
+  finds no binaries: `cargo xtask test-grammars`, run by CI before the tests, downloads
+  them and checks them against the `SHA256SUMS` committed there.
 - **Downloaded at once, no dialog** (user, 2026-10-24): a file whose grammar is not there
   starts its download through the tools plugin, with its progress in the status line, and
   is highlighted as code without a grammar meanwhile (ADR 0083); the grammar is loaded
