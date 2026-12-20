@@ -859,6 +859,17 @@ pub(crate) fn restart_at(editor: &mut Editor, name: &'static str, root: &Path) -
     true
 }
 
+/// Has the next sync look at server `name`'s `when` again for the files under `root`;
+/// true if it was declined for some.
+pub(crate) fn reconsider(editor: &mut Editor, name: &str, root: &Path) -> bool {
+    let Some(declined) = editor.plugin_state::<Clients>().declined.get_mut(name) else {
+        return false;
+    };
+    let before = declined.len();
+    declined.retain(|directory| !directory.starts_with(root));
+    declined.len() < before
+}
+
 /// Servers that exited by themselves are not started again, and the editor says why.
 fn report_exits(editor: &mut Editor) {
     let clients = editor.plugin_state::<Clients>();

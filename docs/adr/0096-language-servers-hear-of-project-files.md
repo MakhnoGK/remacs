@@ -32,10 +32,11 @@ Status: accepted, 2026-11-09 (issue #186)
 
 ## Later
 
-- A config file appearing in a project where its server is not running, like a first
-  `tailwind.config.js`, starts nothing until the next `lsp-restart`: only running
-  servers' roots are watched, and the `when` a server was declined for is not looked at
-  again.
+- A config file appearing in a project where no server runs at all starts nothing until
+  the next `lsp-restart`: only running servers' roots are watched. Where one runs, a
+  config file of another server appearing or changing there, like a first
+  `tailwind.config.js`, has that server's `when` looked at again for the files under
+  that root, so it starts if it now holds (issue #236).
 - Files outside the project root are never told, though a server registers for them,
   like rust-analyzer for a path dependency in `../shared`; that server watched them
   itself before it left watching to remacs. Watching the fixed start of each
