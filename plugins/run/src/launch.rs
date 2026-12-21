@@ -58,15 +58,27 @@ pub fn launch(
     settings: &RunSettings,
 ) -> Result<Launch, String> {
     let mut shown = None;
+    let directory =
+        |own: PathBuf| configuration.cwd.as_ref().map_or(own, |cwd| root.join(expand_home(cwd)));
     let (program, mut args, own_directory) = match &configuration.kind {
         Kind::Cargo(cargo) => {
-            let mut args = vec![cargo.command.clone()];
+            let nextest = settings.nextest && runs_on_nextest(cargo, &directory(root.into()));
+            let mut args = match nextest {
+                true => vec!["nextest".to_owned(), "run".to_owned()],
+                false => vec![cargo.command.clone()],
+            };
             args.extend(cargo.selection());
             args.extend(cargo.cargo_args.iter().cloned());
-            args.extend(cargo.filter.iter().cloned());
-            if !configuration.args.is_empty() {
+            // nextest takes libtest's filter, and so `--exact`, only after `--`.
+            let (before, after) = match nextest {
+                true => (None, cargo.filter.clone()),
+                false => (cargo.filter.clone(), None),
+            };
+            args.extend(before);
+            if after.is_some() || !configuration.args.is_empty() {
                 args.push("--".to_owned());
             }
+            args.extend(after);
             ("cargo".to_owned(), args, root.to_path_buf())
         }
         Kind::Npm { package_json, script, package_manager } => {
@@ -114,13 +126,7 @@ pub fn launch(
     if !matches!(configuration.kind, Kind::Shell { .. }) {
         args.extend(configuration.args.iter().cloned());
     }
-    let cwd = configuration.cwd.as_ref().map_or(own_directory, |cwd| root.join(expand_home(cwd)));
-    if let Kind::Cargo(cargo) = &configuration.kind
-        && settings.nextest
-        && runs_on_nextest(cargo, &cwd)
-    {
-        args.splice(0..1, ["nextest".to_owned(), "run".to_owned()]);
-    }
+    let cwd = directory(own_directory);
     let mut env: Vec<(String, String)> =
         settings.env.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
     if let Some(env_file) = &configuration.env_file {

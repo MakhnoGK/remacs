@@ -62,6 +62,20 @@ pub mod inner {
             ),
         ]
     );
+    let lib = "//! ```\n//! api::read();\n//! ```\n\npub mod inner {\n    //! ```\n    //! x();\n    //! ```\n}\n";
+    assert_eq!(
+        runs(&entries(&root, "src/lib.rs", lib), &root),
+        [
+            row((0, 2), "doctest src/lib.rs", "cargo test -p api --doc src/lib.rs"),
+            row((5, 7), "doctest inner", "cargo test -p api --doc inner"),
+        ]
+    );
+    // A `//!` block left open ends where `///` comments start.
+    let unclosed = "//! ```\n//! open();\n\n/// ```\n/// x();\n/// ```\npub fn x() {}\n";
+    assert_eq!(
+        runs(&entries(&root, "src/lib.rs", unclosed), &root),
+        [row((3, 5), "doctest x", "cargo test -p api --doc x")]
+    );
     // A binary's comments have no doctests.
     assert!(entries(&root, "src/main.rs", "/// ```\n/// x();\n/// ```\nfn x() {}\n").is_empty());
     fs::remove_dir_all(root).unwrap();
@@ -91,6 +105,7 @@ mod parse {
             row((5, 5), "bench sized", "cargo bench -p api --bench search sized"),
             row((7, 10), "bench parse", "cargo bench -p api --bench search parse::"),
             row((9, 9), "bench parse::small", "cargo bench -p api --bench search parse::small"),
+            row((0, 2), "bench search", "cargo bench -p api --bench search"),
         ]
     );
     let criterion = "\
@@ -100,11 +115,12 @@ fn find(c: &mut Criterion) {
         b.iter(|| 2)
     });
 }
-criterion_main!(benches);
+criterion::criterion_main!(benches);
 ";
     assert_eq!(
         runs(&entries(&root, "benches/find/main.rs", criterion), &root),
         [
+            row((6, 6), "bench find", "cargo bench -p api --bench find"),
             row((1, 1), "bench find word", "cargo bench -p api --bench find 'find word'"),
             row((2, 4), "bench replace", "cargo bench -p api --bench find replace"),
         ]
@@ -138,7 +154,9 @@ fn tests_run_on_nextest_where_the_workspace_sets_it_up() {
     };
     assert_eq!(command_line(&test(&[]), &settings()), "cargo test -p api reads");
     write(&root.join(".config/nextest.toml"), "");
-    assert_eq!(command_line(&test(&[]), &settings()), "cargo nextest run -p api reads");
+    assert_eq!(command_line(&test(&[]), &settings()), "cargo nextest run -p api -- reads");
+    let exact = Configuration { args: vec!["--exact".into()], ..test(&[]) };
+    assert_eq!(command_line(&exact, &settings()), "cargo nextest run -p api -- reads --exact");
     assert_eq!(command_line(&test(&["--doc"]), &settings()), "cargo test -p api --doc reads");
     let off = RunSettings { nextest: false, ..settings() };
     assert_eq!(command_line(&test(&[]), &off), "cargo test -p api reads");
