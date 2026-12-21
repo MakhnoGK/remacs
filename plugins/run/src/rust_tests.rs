@@ -1,7 +1,7 @@
 //! Rust tests as entry points: each `#[test]` function, and each module that holds some,
-//! run with `cargo test`; each code block of a `///` comment, with `cargo test --doc`; each
-//! benchmark, `#[bench]`, divan's or criterion's, with `cargo bench`. None is saved as a
-//! configuration.
+//! run with `cargo test`; each code block of a `///` or `//!` comment, with `cargo test
+//! --doc`; each benchmark, `#[bench]`, divan's or criterion's, and each benchmark target
+//! whole, with `cargo bench`. None is saved as a configuration.
 
 use std::path::Path;
 
@@ -37,12 +37,13 @@ struct Test {
 }
 
 pub fn rust_tests(path: &Path, text: &str, package: &CargoPackage) -> Vec<EntryPoint> {
-    if !["test", "bench", "```"].iter().any(|word| text.contains(word)) {
-        return Vec::new();
-    }
     let Some(target) = test_target(path, package) else {
         return Vec::new();
     };
+    let bench_target = target.cargo.bench.is_some();
+    if !bench_target && !["test", "bench", "```"].iter().any(|word| text.contains(word)) {
+        return Vec::new();
+    }
     let mut parser = Parser::new();
     if parser.set_language(&tree_sitter_rust::LANGUAGE.into()).is_err() {
         return Vec::new();
@@ -59,13 +60,19 @@ pub fn rust_tests(path: &Path, text: &str, package: &CargoPackage) -> Vec<EntryP
         points.extend(tests.into_iter().map(|test| test_entry(test, command, &target.cargo, &cwd)));
     }
     let mut runs = Vec::new();
-    if target.cargo.bench.is_some() {
-        find_criterion_benches(root, text, &mut runs);
+    if let Some(bench) = &target.cargo.bench {
         let cargo = Cargo { command: CARGO_BENCH.to_owned(), ..target.cargo.clone() };
+        if let Some(lines) = bench_main(root, text) {
+            points.push(entry(format!("bench {bench}"), lines, None, &cargo, &cwd));
+        }
+        find_criterion_benches(root, text, &mut runs);
         points.extend(runs.drain(..).map(|run| filtered_entry(run, "bench", &cargo, &cwd)));
     }
     if target.cargo.lib {
-        find_doctests(root, text, &mut target.module.clone(), &mut runs);
+        // rustdoc names a crate root's `//!` blocks by their file alone, from the workspace's
+        // root; the package's part of that path picks them.
+        let file = path.strip_prefix(&package.dir).unwrap_or(path).to_string_lossy();
+        find_doctests(root, text, &file, &mut target.module.clone(), &mut runs);
         let cargo = Cargo {
             command: CARGO_TEST.to_owned(),
             lib: false,
@@ -77,15 +84,15 @@ pub fn rust_tests(path: &Path, text: &str, package: &CargoPackage) -> Vec<EntryP
     points
 }
 
-/// Runs `cargo` on what `filter` picks, from `cwd`, not saved as a configuration.
+/// Runs `cargo` on what `filter` picks, or all, from `cwd`, not saved as a configuration.
 fn entry(
     name: String,
     lines: (usize, usize),
-    filter: String,
+    filter: Option<String>,
     cargo: &Cargo,
     cwd: &str,
 ) -> EntryPoint {
-    let kind = Kind::Cargo(Cargo { filter: Some(filter), ..cargo.clone() });
+    let kind = Kind::Cargo(Cargo { filter, ..cargo.clone() });
     let mut configuration = Configuration::new(name, kind);
     configuration.cwd = Some(cwd.to_owned());
     EntryPoint { line: lines.0, end_line: lines.1, configuration, temporary: true }
@@ -97,7 +104,7 @@ fn test_entry(test: Test, command: &str, cargo: &Cargo, cwd: &str) -> EntryPoint
     let filter = if test.function { path.clone() } else { format!("{path}::") };
     let name = if command == CARGO_TEST { path } else { format!("{command} {path}") };
     let cargo = Cargo { command: command.to_owned(), ..cargo.clone() };
-    let mut entry = entry(name, (test.line, test.end_line), filter, &cargo, cwd);
+    let mut entry = entry(name, (test.line, test.end_line), Some(filter), &cargo, cwd);
     // Benchmark harnesses list a function's runs under its name, e.g. divan's by argument.
     if test.function && command == CARGO_TEST {
         entry.configuration.args = vec!["--exact".to_owned()];
@@ -114,7 +121,19 @@ fn filtered_entry(
     cargo: &Cargo,
     cwd: &str,
 ) -> EntryPoint {
-    entry(format!("{label} {filter}"), (line, end_line), filter, cargo, cwd)
+    entry(format!("{label} {filter}"), (line, end_line), Some(filter), cargo, cwd)
+}
+
+/// The lines of divan's `main` or of `criterion_main!`, which run a benchmark target whole.
+fn bench_main(root: Node, text: &str) -> Option<(usize, usize)> {
+    let mut cursor = root.walk();
+    let main = root.named_children(&mut cursor).find(|item| match item.kind() {
+        "function_item" => name(*item, text).as_deref() == Some("main"),
+        _ => {
+            text[item.byte_range()].trim_start_matches("criterion::").starts_with("criterion_main!")
+        }
+    })?;
+    Some((main.start_position().row, main.end_position().row))
 }
 
 /// Collects the functions whose attributes end in one of `attributes` among `node`'s items,
@@ -165,24 +184,43 @@ fn find_tests(
 }
 
 /// The code blocks rustdoc tests in the `///` comments of `node`'s items, in `path`, each
-/// picked by its item's path.
+/// picked by its item's path, and in the `//!` comments of `node`, picked by `path` or, in
+/// the crate root, by its `file`.
 // rustdoc splits its filters at spaces, so a block cannot be picked by the `(line N)` its
 // name ends in: each runs every doctest of its item, and of items whose path starts so.
-fn find_doctests(node: Node, text: &str, path: &mut Vec<String>, doctests: &mut Vec<Run>) {
+fn find_doctests(
+    node: Node,
+    text: &str,
+    file: &str,
+    path: &mut Vec<String>,
+    doctests: &mut Vec<Run>,
+) {
     let mut blocks = Vec::new();
-    let mut open: Option<(usize, bool)> = None;
+    let mut open: Option<(usize, bool, bool)> = None;
     let mut cursor = node.walk();
     for item in node.named_children(&mut cursor) {
         let row = item.start_position().row;
         match item.kind() {
             "line_comment" => {
                 let comment = &text[item.byte_range()];
-                let doc = comment.strip_prefix("///").filter(|rest| !rest.starts_with('/'));
+                let inner = comment.starts_with("//!");
+                let doc = comment
+                    .strip_prefix("//!")
+                    .or_else(|| comment.strip_prefix("///").filter(|rest| !rest.starts_with('/')));
+                // A block left open in one kind of comment ends where the other kind starts.
+                if doc.is_some() && open.is_some_and(|(_, _, open_inner)| open_inner != inner) {
+                    open = None;
+                }
                 if let Some(fence) = doc.and_then(|doc| doc.trim_start().strip_prefix("```")) {
                     match open.take() {
-                        Some((start, true)) => blocks.push((start, row)),
+                        Some((start, true, true)) => {
+                            let module =
+                                if path.is_empty() { file.to_owned() } else { path.join("::") };
+                            doctests.push((start, row, module));
+                        }
+                        Some((start, true, false)) => blocks.push((start, row)),
                         Some(_) => {}
-                        None => open = Some((row, is_doctest_fence(fence))),
+                        None => open = Some((row, is_doctest_fence(fence), inner)),
                     }
                 }
                 continue;
@@ -205,7 +243,7 @@ fn find_doctests(node: Node, text: &str, path: &mut Vec<String>, doctests: &mut 
             if matches!(item.kind(), "mod_item" | "impl_item" | "trait_item")
                 && let Some(body) = item.child_by_field_name("body")
             {
-                find_doctests(body, text, path, doctests);
+                find_doctests(body, text, file, path, doctests);
             }
             path.pop();
         }
