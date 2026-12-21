@@ -764,7 +764,8 @@ const LINTED: &str = "const count: number = \"a\";\ndebugger;\n";
 #[test]
 #[ignore]
 fn oxlint_checks_beside_typescript_with_the_projects_own_copy() {
-    // Runs the installed oxlint, leaving a mark that the project's copy was chosen.
+    // Runs the installed oxlint, leaving a mark that the project's copy was chosen. The
+    // copy's directory comes first on PATH, so left there it would run itself forever.
     let root = project(
         "oxlint",
         &[
@@ -772,7 +773,7 @@ fn oxlint_checks_beside_typescript_with_the_projects_own_copy() {
             ("index.ts", LINTED),
             (
                 "node_modules/.bin/oxlint",
-                "#!/bin/sh\ntouch \"$(dirname \"$0\")/started\"\nexec oxlint \"$@\"\n",
+                "#!/bin/sh\ntouch \"$(dirname \"$0\")/started\"\nPATH=\"${PATH#*:}\"\nexec oxlint \"$@\"\n",
             ),
         ],
     );
