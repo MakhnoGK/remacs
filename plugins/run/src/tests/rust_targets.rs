@@ -120,6 +120,77 @@ criterion_main!(benches);
     fs::remove_dir_all(root).unwrap();
 }
 
+/// Runs with the real cargo, offline: needs divan in cargo's cache, as the workspace has.
+#[test]
+#[ignore]
+fn cargo_runs_only_the_test_doctest_or_bench_picked() {
+    let root = directory("cargo-runs");
+    write(
+        &root.join("Cargo.toml"),
+        "[package]\nname = \"api\"\nedition = \"2024\"\n\n[dev-dependencies]\ndivan = \"0.1\"\n\n\
+         [[bench]]\nname = \"search\"\nharness = false\n\n[workspace]\n",
+    );
+    write(&root.join("src/lib.rs"), "pub mod store;\n");
+    let store = "\
+/// ```
+/// assert_eq!(api::store::read(), 1);
+/// ```
+pub fn read() -> u8 {
+    1
+}
+
+/// ```
+/// api::store::reread();
+/// ```
+pub fn reread() {}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads() {}
+
+    #[test]
+    fn reads_twice() {}
+}
+";
+    let bench = "\
+fn main() {
+    divan::main();
+}
+
+#[divan::bench]
+fn sized() {}
+
+mod parse {
+    #[divan::bench]
+    fn small() {}
+}
+";
+    let mut points = entries(&root, "src/store.rs", store);
+    points.extend(entries(&root, "benches/search.rs", bench));
+    let output = |name: &str| {
+        let (_, _, _, command_line) =
+            runs(&points, &root).into_iter().find(|run| run.2 == name).unwrap();
+        let output = std::process::Command::new("sh")
+            .args(["-c", &command_line])
+            .current_dir(&root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{command_line}\n{stdout}\n{stderr}");
+        stdout
+    };
+    let test = output("store::tests::reads");
+    assert!(test.contains("running 1 test\ntest store::tests::reads ... ok"), "{test}");
+    let doctest = output("doctest store::read");
+    assert!(doctest.contains("running 1 test\ntest src/store.rs - store::read (line"), "{doctest}");
+    let bench = output("bench parse::small");
+    assert!(bench.contains("small") && !bench.contains("sized"), "{bench}");
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn tests_run_on_nextest_where_the_workspace_sets_it_up() {
     let root = directory("nextest");

@@ -29,6 +29,8 @@ use remacs_syntax::SyntaxPlugin;
 use remacs_tools::{ToolKind, ToolsPlugin, ensure, keep_tools_in, provide};
 use remacs_xref::XrefPlugin;
 
+mod rust;
+
 static LSP: LspPlugin = LspPlugin::new(SERVERS);
 static PRETTIER: PrettierPlugin = PrettierPlugin::new(PRETTIER_MODES);
 // Tells the code embedded in HTML, which goes to its languages' servers.
@@ -1211,14 +1213,6 @@ fn files_are_formatted_after_each_save_when_turned_on() {
         ],
     );
     save_formatted(&web.join("index.ts"), "const a = { b: 1 }\n");
-    let rust = project(
-        "save-rust",
-        &[
-            ("Cargo.toml", "[package]\nname = \"demo\"\nedition = \"2024\"\n"),
-            ("src/main.rs", "fn main(){}\n"),
-        ],
-    );
-    save_formatted(&rust.join("src/main.rs"), "fn main() {}\n");
 }
 
 /// A region in `<style>` or `<script>` is formatted by its language's server, which also
