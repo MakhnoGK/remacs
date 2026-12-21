@@ -435,12 +435,11 @@ mod tests {
         editor.end_display();
         let line = |editor: &Editor, line| editor.window_buffer().text().line_range(line).unwrap();
 
-        let selected = line(&editor, 0);
+        // Both windows show one buffer, so its hints are the same whichever is displayed;
+        // each is waited for, as the two answers may be read apart.
+        let (selected, below) = (line(&editor, 0), line(&editor, 40));
         assert_eq!(hints_in(&mut editor, selected), [InlayHint { offset: 1, text: "top".into() }]);
-        editor.display_window(other);
-        let shown = editor.inlay_hints(line(&editor, 40));
-        editor.end_display();
-        assert_eq!(shown, [InlayHint { offset: 121, text: "below".into() }]);
+        assert_eq!(hints_in(&mut editor, below), [InlayHint { offset: 121, text: "below".into() }]);
         // Asked once each, around the lines each window shows; no window asks again.
         settle(&mut editor);
         assert_eq!(ranges_asked(&root), [lines(0, 10), lines(35, 50)]);
