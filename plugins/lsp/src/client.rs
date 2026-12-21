@@ -1973,7 +1973,7 @@ impl Reader {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Duration;
 
     use super::*;
@@ -2041,11 +2041,23 @@ mod tests {
         let args: &'static [&'static str] = Vec::leak(vec!["-c", String::leak(script)]);
         let server =
             LanguageServer { name: "oxfmt", command: "sh", args, ..LanguageServer::default() };
+        exits_with_its_client(&server);
+    }
+
+    #[test]
+    fn a_fake_server_exits_while_waiting_for_what_never_comes() {
+        let input = std::env::temp_dir().join(format!("remacs-fake-exit-{}", std::process::id()));
+        exits_with_its_client(&fake_server(&input, "never sent", "true"));
+        fs::remove_file(input).unwrap();
+    }
+
+    /// Starts `server`, drops its client and waits for the server to exit.
+    fn exits_with_its_client(server: &LanguageServer) {
         let (sender, notified) = mpsc::channel();
         let notifier: Notifier = Arc::new(move || {
             let _ = sender.send(());
         });
-        let client = Client::start(&server, Path::new("sh"), &[], Path::new("/"), notifier);
+        let client = Client::start(server, Path::new("sh"), &[], Path::new("/"), notifier);
         let inbox = Arc::clone(&client.unwrap().inbox);
         while lock(&inbox).exit.is_none() {
             notified.recv_timeout(Duration::from_secs(5)).expect("the server exits");
@@ -2053,22 +2065,39 @@ mod tests {
     }
 
     /// A shell command writing `json` as a message.
-    fn message(json: &str) -> String {
+    pub(crate) fn message(json: &str) -> String {
         format!("printf 'Content-Length: {}\\r\\n\\r\\n%s' '{json}'", json.len())
+    }
+
+    /// The shell script of a server that answers `initialize` with `capabilities`, keeps its
+    /// input in `input` and, for each of `steps`, waits for a condition and runs a command.
+    pub(crate) fn server_script(
+        input: &Path,
+        capabilities: &str,
+        steps: impl IntoIterator<Item = (String, String)>,
+    ) -> String {
+        let initialized =
+            format!(r#"{{"jsonrpc":"2.0","id":0,"result":{{"capabilities":{capabilities}}}}}"#);
+        // `cat` ends with the input: nothing more will come, and no one is left to answer.
+        let steps = steps.into_iter().map(|(condition, then)| {
+            format!(
+                "until {condition}; do kill -0 $! 2>/dev/null || exit; sleep 0.02; done; {then}; "
+            )
+        });
+        format!(
+            // A background command's input is /dev/null unless taken from another fd.
+            "{}; exec 3<&0; cat <&3 > {} & {}wait",
+            message(&initialized),
+            input.display(),
+            steps.collect::<String>(),
+        )
     }
 
     /// A server that answers `initialize`, runs the shell command `then` once its input
     /// holds `after`, and keeps its input in `input`.
     fn fake_server(input: &Path, after: &str, then: &str) -> LanguageServer {
-        let initialized = r#"{"jsonrpc":"2.0","id":0,"result":{"capabilities":{}}}"#;
-        let input = input.display();
-        let script = format!(
-            // A background command's input is /dev/null unless taken from another fd.
-            "{}; exec 3<&0; cat <&3 > {input} & \
-             until grep -q '{after}' {input} 2>/dev/null; do sleep 0.02; done; {}; wait",
-            message(initialized),
-            then,
-        );
+        let received = format!("grep -q '{after}' {} 2>/dev/null", input.display());
+        let script = server_script(input, "{}", [(received, then.to_string())]);
         LanguageServer {
             name: "fake",
             args: Vec::leak(vec!["-c", String::leak(script)]),

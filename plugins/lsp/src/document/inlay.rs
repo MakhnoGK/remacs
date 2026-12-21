@@ -331,6 +331,8 @@ mod tests {
 
     use remacs_core::Buffer;
 
+    use crate::client::tests::{message, server_script};
+
     /// An editor with `text` in a plain text buffer, whose server offers hints and sends
     /// each of `replies` once it was asked for hints as many times as it says; and the
     /// directory with `input`, all the server was sent.
@@ -338,23 +340,14 @@ mod tests {
         let root = std::env::temp_dir().join(format!("remacs-{test}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let input = root.join("input");
-        let message =
-            |json: &str| format!("printf 'Content-Length: {}\\r\\n\\r\\n%s' '{json}'", json.len());
-        let initialized =
-            r#"{"jsonrpc":"2.0","id":0,"result":{"capabilities":{"inlayHintProvider":true}}}"#;
-        let replies = replies.iter().map(|(count, reply)| {
-            format!(
-                "until [ \"$(grep -o textDocument/inlayHint {} | wc -l)\" -ge {count} ]; do sleep 0.02; done; {}",
-                input.display(),
-                message(reply)
-            )
+        let steps = replies.iter().map(|(count, reply)| {
+            let asked = format!(
+                "[ \"$(grep -o textDocument/inlayHint {} | wc -l)\" -ge {count} ]",
+                input.display()
+            );
+            (asked, message(reply))
         });
-        let script = format!(
-            "{}; exec 3<&0; cat <&3 > {} & {}; wait",
-            message(initialized),
-            input.display(),
-            replies.collect::<Vec<_>>().join("; "),
-        );
+        let script = server_script(&input, r#"{"inlayHintProvider":true}"#, steps);
         let catalog = format!(
             "[[servers]]\nname = \"hinting\"\ncommand = \"sh\"\nargs = [\"-c\", {script:?}]\n\
              languages = {{ Fundamental = \"plaintext\" }}\n"
