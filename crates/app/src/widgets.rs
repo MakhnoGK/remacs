@@ -2,9 +2,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    App, BoxShadow, Context, Div, Font, FontFeatures, FontWeight, HighlightStyle, Hsla,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Rgba,
-    Styled, StyledText, Svg, TextRun, Window, canvas, div, fill, linear_color_stop,
+    AnyView, App, AppContext, BoxShadow, Context, Div, ElementId, Font, FontFeatures, FontWeight,
+    HighlightStyle, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Render, Rgba, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, StyledText, Svg, TextRun, Window, black, canvas, div, fill, linear_color_stop,
     linear_gradient, point, prelude::FluentBuilder, px, relative, rgb, rgba, svg,
     transparent_black,
 };
@@ -13,8 +14,8 @@ use remacs_theme::{color, cursor, font, glass};
 
 use crate::assets::{
     BRANCH_ICON, CHECK_ICON, CHEVRON_DOWN_ICON, ERROR_ICON, FILE_ICON, FOLDER_ICON, INFO_ICON,
-    PACKAGE_ICON, PLUS_ICON, PULL_ICON, PUSH_ICON, REMOTE_ICON, RERUN_ICON, RUN_ICON, SCRIPT_ICON,
-    STOP_ICON, TERMINAL_ICON, WARNING_ICON,
+    PACKAGE_ICON, PLUS_ICON, PULL_ICON, PUSH_ICON, REMOTE_ICON, RERUN_ICON, RESTORE_ICON, RUN_ICON,
+    SCRIPT_ICON, STOP_ICON, TERMINAL_ICON, WARNING_ICON,
 };
 use crate::composition::Composition;
 use crate::highlights::{Highlights, slice};
@@ -26,6 +27,23 @@ pub fn hsla(hex: u32) -> Hsla {
 /// A run of `len` bytes of text in `font` and `color`.
 pub fn text_run(len: usize, font: Font, color: Hsla) -> TextRun {
     TextRun { len, font, color, background_color: None, underline: None, strikethrough: None }
+}
+
+/// How wide `text` is drawn in `family` at `size`.
+pub fn text_width(
+    text: &str,
+    family: impl Into<SharedString>,
+    size: f32,
+    window: &Window,
+) -> Pixels {
+    if text.is_empty() {
+        return px(0.0);
+    }
+    let run = text_run(text.len(), gpui::font(family), black());
+    window
+        .text_system()
+        .shape_line(SharedString::from(text.to_owned()), px(size), &[run], None)
+        .width
 }
 
 /// Interface text whose names, as `quote` marks them, are set in the code font; it wraps
@@ -127,6 +145,44 @@ pub trait StyleExt: Styled + Sized {
     fn top_border(self, color: u32) -> Self {
         self.border_t_1().border_color(rgba(color))
     }
+
+    /// The selected one of controls side by side, lifted off what holds them.
+    fn raised(self) -> Self {
+        self.bg(rgba(glass::segment())).shadow(lift())
+    }
+}
+
+/// Over a control's own fill while the mouse is over it, and while it is pressed.
+const HOVER_INK: u32 = 0x12;
+const PRESS_INK: u32 = 0x24;
+
+/// A control in a bar or a well: `raised` when it is the selected one, else lit while the mouse
+/// is over it and more while it is pressed; `id` tells it from the controls beside it.
+pub fn control(id: impl Into<ElementId>, element: Div, raised: bool) -> Stateful<Div> {
+    let element = element.id(id).cursor_pointer();
+    if raised {
+        return element.raised();
+    }
+    let ink = |alpha| rgba(glass::ink(alpha));
+    element
+        .hover(move |style| style.bg(ink(HOVER_INK)))
+        .active(move |style| style.bg(ink(PRESS_INK)))
+}
+
+/// What a control does, by it while the mouse rests on it.
+struct Tooltip(SharedString);
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let tip = glass_surface(6.0).px(px(8.0)).py(px(4.0)).ui();
+        tip.status_text(color::fg_main()).child(self.0.clone())
+    }
+}
+
+/// Builds `text`'s tooltip, for `StatefulInteractiveElement::tooltip`.
+pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    let text = text.into();
+    move |_, cx| cx.new(|_| Tooltip(text.clone())).into()
 }
 
 impl<E: Styled> StyleExt for E {}
@@ -265,6 +321,7 @@ pub fn icon(icon: Icon, text_color: u32) -> Svg {
         Icon::Package => (PACKAGE_ICON, 12.0, text_color),
         Icon::Script => (SCRIPT_ICON, 12.0, text_color),
         Icon::Terminal => (TERMINAL_ICON, 12.0, text_color),
+        Icon::Restore => (RESTORE_ICON, 14.0, text_color),
     };
     svg_icon(path, size, color).flex_none()
 }
@@ -372,16 +429,21 @@ pub fn list_items(items: Vec<ListItem>, max: usize, row_height: f32) -> Vec<Div>
     rows.chain((hidden > 0).then(|| more.child(format!("and {hidden} more")))).collect()
 }
 
-/// A sunken strip of `segment`s, one of them selected.
+/// Of what sits in a `segmented` well.
+pub const WELL_ITEM_RADIUS: f32 = 7.0;
+/// From a well's inside edges, in its border, to its items: at its sides and at its top.
+pub const WELL_INSET: (f32, f32) = (3.0, 2.0);
+
+/// A sunken well of `segment`s or chips, one of them selected; 30 tall with items 24 tall.
 pub fn segmented() -> Div {
-    div().flex().flex_none().p(px(2.0)).rounded_fill(8.0, glass::field()).bordered(glass::ink(0x0f))
+    let well = div().flex().flex_none().items_center().px(px(WELL_INSET.0)).py(px(WELL_INSET.1));
+    well.rounded_fill(10.0, glass::field()).bordered(glass::ink(0x0f))
 }
 
 pub fn segment(label: &str, selected: bool) -> Div {
-    let selected_look = |segment: Div| {
-        segment.bg(rgba(glass::segment())).text_color(rgb(color::fg_main())).shadow(lift())
-    };
-    let plain = div().row(0.0).bar(24.0, 10.0).rounded(px(6.0)).ui().status_text(color::fg_dim());
+    let selected_look = |segment: Div| segment.raised().text_color(rgb(color::fg_main()));
+    let plain = div().row(0.0).bar(24.0, 10.0).rounded(px(WELL_ITEM_RADIUS));
+    let plain = plain.ui().status_text(color::fg_dim());
     plain.when(selected, selected_look).child(label.to_owned())
 }
 
@@ -540,11 +602,38 @@ pub const PILL_ITEM_HEIGHT: f32 = 24.0;
 pub const PILL_ITEM_PADDING: f32 = 8.0;
 /// Of chips and buttons, round as their pill and with corners concentric with its.
 pub const PILL_ITEM_RADIUS: f32 = PILL_ITEM_HEIGHT / 2.0;
+/// The least a button in a pill or the title bar is wide, an icon alone in it.
+pub const PILL_BUTTON_WIDTH: f32 = 30.0;
+/// Of the title bar's flat buttons: its toolbars', a listing's path's.
+pub const TOOL_HEIGHT: f32 = 28.0;
+pub const TOOL_RADIUS: f32 = 8.0;
 pub const KEY_CAP_HEIGHT: f32 = 20.0;
 const PILL_SHADOW_OFFSET: f32 = 4.0;
 const PILL_SHADOW_BLUR: f32 = 14.0;
-/// How far under a pill its shadow shows: gpui draws one out to three blur radii.
-pub const PILL_SHADOW_REACH: f32 = PILL_SHADOW_OFFSET + 3.0 * PILL_SHADOW_BLUR;
+const TITLE_BAR_SATURATION: f32 = 1.9;
+const TITLE_BAR_SHADOW_OFFSET: f32 = 12.0;
+const TITLE_BAR_SHADOW_BLUR: f32 = 24.0;
+const TITLE_BAR_SHADOW_SPREAD: f32 = -16.0;
+/// How far under the title bar its shadow shows: gpui draws one out to three blur radii.
+pub const TITLE_BAR_SHADOW_REACH: f32 =
+    TITLE_BAR_SHADOW_OFFSET + 3.0 * TITLE_BAR_SHADOW_BLUR + TITLE_BAR_SHADOW_SPREAD;
+
+/// A bar of glass over a window's top, `height` tall, as wide as it: the theme's background
+/// at `opacity`, blurring what goes on under it by `blur`.
+pub fn title_bar(height: f32, opacity: f32, blur: f32) -> Div {
+    let tint = color::bg_main() << 8 | (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let lift = shadow(
+        glass::shadow(0x4d),
+        TITLE_BAR_SHADOW_OFFSET,
+        TITLE_BAR_SHADOW_BLUR,
+        TITLE_BAR_SHADOW_SPREAD,
+    );
+    (div().relative().w_full().h(px(height)).flex().items_center().bg(rgba(tint)))
+        .glass_blur(blur, TITLE_BAR_SATURATION)
+        .border_b_1()
+        .border_color(rgba(glass::ink(0x1a)))
+        .shadow(vec![lift])
+}
 
 /// A translucent floating bar as round as it is tall, over the window's top or bottom, like
 /// the title and the status pill: its items as far from its ends as from its top and bottom.

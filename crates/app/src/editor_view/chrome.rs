@@ -4,11 +4,11 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, Context, Div, MouseButton, Pixels, Point, SharedString, Size, Window, div,
-    prelude::*, px, rgba,
+    prelude::*, px,
 };
 use remacs_core::{
-    Action, Code, Editor, Pane, PaneBody, Popup, Preview, StatusItem, StatusSegment, WindowId,
-    describe_sequence,
+    Action, Button, Code, Editor, Pane, PaneBody, Popup, Preview, StatusItem, StatusSegment,
+    WindowId, describe_sequence,
 };
 use remacs_echo::VIEW_MESSAGES;
 use remacs_frame::TEXT_CONFIGURED;
@@ -35,25 +35,12 @@ use crate::settings::SpinnersSettings;
 use crate::spinner::{ring, shown_segments};
 use crate::transition::{Look, Retained, Side};
 use crate::widgets::{
-    PressExt, Scrolled, StyleExt, icon, modified_dot, over, pill, pill_item, pill_separator,
-    tone_color,
+    PILL_ITEM_RADIUS, PressExt, Scrolled, StyleExt, control, icon, modified_dot, over, pill,
+    pill_separator, tone_color,
 };
 
 /// Per mode; one popup shows a handful.
 const MAX_HIGHLIGHTED_SNIPPETS: usize = 64;
-/// Between capsules side by side.
-const CAPSULE_GAP: f32 = 8.0;
-
-/// Drags the frame by `element`, as a title bar would; a double click zooms it.
-fn drags_window(element: Div) -> Div {
-    element.on_mouse_down(MouseButton::Left, |event, window, cx| {
-        cx.stop_propagation();
-        match event.click_count {
-            2 => window.titlebar_double_click(),
-            _ => window.start_window_move(),
-        }
-    })
-}
 
 impl EditorView {
     /// Popups next to the text they belong to, e.g. completions under the word or the
@@ -105,7 +92,7 @@ impl EditorView {
                 if row < 0.0 {
                     return None;
                 }
-                let line_top = origin.y + self.text_inset() + line_height * row;
+                let line_top = origin.y + self.top_inset() + line_height * row;
                 if line_top >= window_bottom {
                     return None;
                 }
@@ -121,7 +108,7 @@ impl EditorView {
                     anchor_left,
                     line_top,
                     line_bottom: line_top + line_height,
-                    area_top: self.text_inset(),
+                    area_top: self.top_inset(),
                     window_width: frame_size.width,
                     window_height: frame_size.height,
                 }
@@ -214,79 +201,15 @@ impl EditorView {
         render_preview(preview, &|code| self.faces_of(code))
     }
 
-    /// A window's header: `tabs` on its left, else its title in the middle, `toolbar` on its
-    /// right; `capsuled` at the frame's top, each in a pill as the status is at its bottom,
-    /// which drags the frame where no chip or button takes the click.
-    pub(super) fn render_header(
-        &self,
-        tabs: Option<AnyElement>,
-        toolbar: Option<AnyElement>,
-        split: bool,
-        capsuled: bool,
-    ) -> Div {
-        let in_pill = |inner: Div| match capsuled {
-            true => drags_window(pill().flex_none().child(inner)),
-            false => inner,
-        };
-        let chips = |chips: AnyElement| in_pill(div().flex().child(chips));
-        let side = || div().absolute().top_0().bottom_0().flex().items_center();
-        let name = (tabs.is_none()).then(|| self.render_title(split)).flatten().map(|name| {
-            div().absolute().inset_0().flex().items_center().justify_center().child(in_pill(name))
-        });
-        let margin = px(self.capsules.margin);
-        div()
-            .absolute()
-            .inset_0()
-            .ui()
-            .text_size(px(font::ui_size()))
-            .children(name)
-            .children(tabs.map(|tabs| side().left(px(self.header_left())).child(chips(tabs))))
-            .children(toolbar.map(|bar| side().right(margin).child(chips(bar))))
-    }
-
-    /// The window buffer's name; with other windows, its own name, bright only in the
-    /// selected one. Named as buffers are listed: a terminal by the title its program sets.
-    fn render_title(&self, split: bool) -> Option<Div> {
-        // Elsewhere than on macOS the desktop's title bar already says it.
-        if !split && cfg!(not(target_os = "macos")) {
-            return None;
-        }
-        let name = self.editor.shown_name(self.editor.window_buffer());
-        let title = pill_item(6.0).ui().text(font::ui_size(), color::fg_main());
-        if split {
-            let name = div().fg(color::fg_dim()).child(name);
-            return Some(title.child(name.when(self.drawing_selected(), |name| {
-                name.font_weight(gpui::FontWeight::MEDIUM).fg(color::fg_main())
-            })));
-        }
-        let suffix = div().fg(color::fg_dim()).child("— Remacs");
-        Some(title.child(div().font_weight(gpui::FontWeight::MEDIUM).child(name)).child(suffix))
-    }
-
-    /// Where a window's header starts its chips: past macOS's window buttons in the frame's
-    /// top left corner.
-    pub(super) fn header_left(&self) -> f32 {
-        let capsules = self.capsules;
-        let cornered = self.frame_buttons && self.window_state.clip.origin == Point::default();
-        capsules.margin + if cornered { capsules.buttons_width() + CAPSULE_GAP } else { 0.0 }
-    }
-
-    /// The pill macOS's window buttons sit in, dragging the frame around them.
-    pub(super) fn render_window_buttons(&self) -> Option<Div> {
-        let capsules = self.capsules;
-        let margin = px(capsules.margin);
-        let buttons = pill().absolute().left(margin).top(margin).w(px(capsules.buttons_width()));
-        self.frame_buttons.then(|| drags_window(buttons))
-    }
-
-    /// The window buffer's outline in the rows that fit `height`, the viewport set to them.
+    /// The window buffer's outline in the rows that fit `height`, the viewport set to them;
+    /// with its keys, toolbar, and the tabs of the column at its right while that shows.
     pub(super) fn render_outline(
         &mut self,
         outline_lines: usize,
         height: Pixels,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Hints, Option<AnyElement>)> {
+    ) -> Option<(AnyElement, Hints, Option<AnyElement>, Vec<Button>)> {
         let history_shown = self.advance_history(window, cx);
         // Without room beside the pane, the rows stay in it and the side is left out.
         let narrow = !fits_history(self.window_state.frame.size.width);
@@ -357,20 +280,26 @@ impl EditorView {
         let hints = outline.hints;
         let toolbar = std::mem::take(&mut outline.toolbar);
         let toolbar = (!toolbar.is_empty()).then(|| render_toolbar(toolbar, cx).into_any_element());
+        // Over the column at the right, where conflicts show none.
+        let column_shown =
+            outline.conflict.is_none() && (outline.side.is_some() || outline.history.is_some());
+        let tabs = std::mem::take(&mut outline.tabs);
+        let tabs = if column_shown { tabs } else { Vec::new() };
         let faces = |code: &Code| self.faces_of(code);
         let body = render_outline(outline, first_line, point_line, scrolled, height, &faces, cx)
             .into_any_element();
-        Some((body, hints, toolbar))
+        Some((body, hints, toolbar, tabs))
     }
 
     /// A plugin's group of the status pill, e.g. problem counts; a click runs its command.
     /// One without a command is a plain label, like the mode.
     fn render_segment(
+        index: usize,
         segment: StatusSegment,
         spinners: SpinnersSettings,
         now: Instant,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let text_color = match (segment.active, segment.command, segment.code) {
             (true, ..) => color::fg_main(),
             (false, Some(_), _) | (false, None, true) => color::fg_kbd(),
@@ -383,12 +312,13 @@ impl EditorView {
             div().row(5.0).fg(item_color).children(item_ring).children(item_icon).child(item.text)
         });
         let family = if segment.code { font::mono() } else { font::ui() };
-        (div().row(10.0).bar(24.0, 8.0).rounded(px(6.0)).font_family(family).fg(text_color))
-            .when(segment.active, |button| button.bg(rgba(glass::selection())))
-            .when_some(segment.command, |button, command| {
-                button.on_press(cx, move |view, cx| view.run_command(command, cx))
-            })
-            .children(items)
+        let label = div().row(10.0).bar(24.0, 8.0).rounded(px(PILL_ITEM_RADIUS));
+        let label = label.font_family(family).fg(text_color).children(items);
+        let Some(command) = segment.command else {
+            return label.into_any_element();
+        };
+        let button = control(("status", index), label, segment.active);
+        button.on_press(cx, move |view, cx| view.run_command(command, cx)).into_any_element()
     }
 
     /// The bottom row as drawn. Over a screen that fills the window it shows only for a
@@ -413,7 +343,7 @@ impl EditorView {
             || self.editor.message().is_some()
             || !self.editor.pending_keys().is_empty();
         let transition = self.transitions.popup().coming_from(Side::Below);
-        let zone_height = self.text_inset();
+        let zone_height = self.bottom_inset();
         let reveal = &mut self.surfaces.row;
         reveal.update(shown.then_some(()), Instant::now(), transition.duration);
         // Takes no click from the screen under it, only whether the mouse is there.
@@ -551,9 +481,10 @@ impl EditorView {
         let (spinners, now) = (self.bottom.spinners, Instant::now());
         let (segments, redraw) = shown_segments(self.editor.status_segments(), spinners, now);
         let redraw = redraw.map(|after| now + after);
-        let mut segments: Vec<_> = (segments.into_iter().chain(zoom))
-            .flat_map(|segment| {
-                [Self::render_segment(segment, spinners, now, cx), pill_separator()]
+        let mut segments: Vec<_> = (segments.into_iter().chain(zoom).enumerate())
+            .flat_map(|(index, segment)| {
+                let segment = Self::render_segment(index, segment, spinners, now, cx);
+                [segment, pill_separator().into_any_element()]
             })
             .collect();
         if state.showing_screen {
@@ -565,7 +496,7 @@ impl EditorView {
         if !state.showing_rows {
             let modified = buffer.is_modified().then(modified_dot);
             let position = div().row(6.0).px(px(8.0)).mono().children(modified).child(position);
-            segments.extend([position, pill_separator()]);
+            segments.extend([position.into_any_element(), pill_separator().into_any_element()]);
         }
         let language = self.editor.language_at(buffer, buffer.point());
         let mode = div().pl(px(8.0)).pr(px(10.0)).ui().child(mode_label(buffer.mode(), language));

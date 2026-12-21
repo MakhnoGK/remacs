@@ -11,7 +11,7 @@ use super::{
 };
 use crate::editor_view::EditorView;
 use crate::table_view::clickable;
-use crate::widgets::{Scrolled, StyleExt, fade_scrolled, kbd, scrolled_by, segment, segmented};
+use crate::widgets::{Scrolled, StyleExt, fade_scrolled, kbd, scrolled_by};
 
 /// The column at the right of the pane, its tabs atop it.
 fn beside_column() -> Div {
@@ -24,28 +24,14 @@ fn fade_beside(list: Div, scrolled: Scrolled) -> Div {
     fade_scrolled(list, scrolled, rgba(glass::window_tint()).into())
 }
 
-/// The tabs atop the column at the right; a click on one switches to it.
-fn tabs_header(tabs: Vec<Button>, cx: &mut Context<EditorView>) -> Div {
-    let tabs = tabs.into_iter();
-    let tabs = tabs.map(|tab| clickable(segment(&tab.label, tab.selected), tab.action, cx));
-    let header = div().row(12.0).flex_none().h(px(HISTORY_HEADER_HEIGHT)).pl(px(12.0)).pr(px(4.0));
-    header.child(segmented().children(tabs))
-}
-
-/// An outline's rows at the right under its tabs, moved up by `shift` pixels.
-pub(super) fn render_beside_rows(
-    tabs: Vec<Button>,
-    rows: Vec<AnyElement>,
-    scrolled: Scrolled,
-    shift: f32,
-    cx: &mut Context<EditorView>,
-) -> Div {
-    beside_column().child(tabs_header(tabs, cx)).child(fade_beside(shifted(rows, shift), scrolled))
+/// An outline's rows at the right, moved up by `shift` pixels; its tabs are in the title bar
+/// over it.
+pub(super) fn render_beside_rows(rows: Vec<AnyElement>, scrolled: Scrolled, shift: f32) -> Div {
+    beside_column().child(fade_beside(shifted(rows, shift), scrolled))
 }
 
 pub(super) fn render_history(
     history: History,
-    tabs: Vec<Button>,
     scrolled: Scrolled,
     shift: f32,
     cx: &mut Context<EditorView>,
@@ -66,8 +52,8 @@ pub(super) fn render_history(
         None => div().child("Search history"),
     };
     let search = div().row(6.0).px(px(8.0)).status_text(color::fg_faint());
-    let header = tabs_header(tabs, cx)
-        .children(history.file.map(|file| file_chip(file, cx)))
+    let header = div().row(12.0).flex_none().h(px(HISTORY_HEADER_HEIGHT)).pl(px(12.0)).pr(px(4.0));
+    let header = (header.children(history.file.map(|file| file_chip(file, cx))))
         .child(div().flex_1())
         .child(search.child(kbd("/", false)).child(search_hint));
     let list = if history.commits.is_empty() {

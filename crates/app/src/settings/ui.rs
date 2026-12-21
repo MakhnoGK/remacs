@@ -42,6 +42,7 @@ pub struct UiSettings {
     pub folds: FoldsSettings,
     pub prompts: PromptsSettings,
     pub swatches: SwatchesSettings,
+    pub title_bar: TitleBarSettings,
     pub capsules: CapsuleSettings,
     pub transitions: TransitionsSettings,
 }
@@ -130,6 +131,10 @@ impl Section for UiSettings {
             "diff.band-opacity": self.diff.band_opacity, 0..=60;
             "prompts.input-margin": self.prompts.input_margin, 0.0..=400.0;
             "swatches.thickness": self.swatches.thickness, 1.0..=6.0;
+            // What sits in it is up to 30 tall.
+            "title-bar.height": self.title_bar.height, 36.0..=80.0;
+            "title-bar.opacity": self.title_bar.opacity, GLASS_OPACITIES;
+            "title-bar.blur": self.title_bar.blur, 0.0..=64.0;
             "capsules.margin": self.capsules.margin, 4.0..=32.0;
             // What sits in a capsule is 24 tall.
             "capsules.height": self.capsules.height, 28.0..=48.0;
@@ -140,6 +145,7 @@ impl Section for UiSettings {
             "transitions.prompt-slide": transitions.prompt_slide, TRANSITION_SLIDES;
             "transitions.popup-duration": transitions.popup_duration, TRANSITION_DURATIONS;
             "transitions.popup-slide": transitions.popup_slide, TRANSITION_SLIDES;
+            "transitions.segment-duration": transitions.segment_duration, 0..=1000;
         }
         Ok(())
     }
@@ -220,6 +226,7 @@ mod tests {
              [problems]\nmax-width = 700\nmax-height = 200\n\
              [prompts]\ninput-margin = 20\ndirectory = \"below\"\n\
              [swatches]\ninline = false\nthickness = 2\ncompletion = false\n\
+             [title-bar]\nheight = 40\nopacity = 0.9\nblur = 0\n\
              [transitions]\npane-duration = 0\npane-slide = 0\nprompt-duration = 100\n\
              prompt-slide = 12\npopup-duration = 40\npopup-slide = 4\n",
         )
@@ -251,6 +258,7 @@ mod tests {
             }
         );
         assert_eq!(settings.glass, GlassSettings { opacity: Some(0.5), blur: 0 });
+        assert_eq!(settings.title_bar, TitleBarSettings { height: 40.0, opacity: 0.9, blur: 0.0 });
         assert_eq!(settings.theme.name, "modus-operandi");
         assert_eq!(settings.keyboard.meta, MetaOption::Left);
         assert_eq!(settings.mouse.drag_scroll_interval, 60);
@@ -285,6 +293,13 @@ mod tests {
     }
 
     #[test]
+    fn macos_window_buttons_are_centered_in_the_title_bar_as_far_from_its_left() {
+        let bar = TitleBarSettings::default();
+        assert_eq!(bar.window_buttons(), gpui::point(gpui::px(19.0), gpui::px(19.0)));
+        assert_eq!(bar.buttons_end(), 19.0 + 2.0 * 23.0 + 14.0);
+    }
+
+    #[test]
     fn an_opaque_tint_makes_the_window_opaque_and_unblurred() {
         let glass = |opacity| GlassSettings { opacity: Some(opacity), blur: 30 };
         assert_eq!(glass(1.0).window_background(), WindowBackgroundAppearance::Opaque);
@@ -313,6 +328,8 @@ mod tests {
             "[scroll]\nlines-per-notch = 0\n",
             "[glass]\nopacity = 1.5\n",
             "[glass]\nblur = 65\n",
+            "[title-bar]\nheight = 30\n",
+            "[title-bar]\nopacity = 1.5\n",
             "[theme]\nname = \" \"\n",
             "[theme]\ndark = \"\"\n",
             "[echo]\nlines = 1\n",

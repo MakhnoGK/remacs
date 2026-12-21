@@ -42,6 +42,8 @@ pub enum Icon {
     Script,
     /// A program run as it is.
     Terminal,
+    /// Putting what fills the window back in the pane under the text.
+    Restore,
 }
 
 /// What a completion candidate or a documented symbol is; the UI gives each its own badge.

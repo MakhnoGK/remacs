@@ -1,13 +1,12 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, MouseButton, MouseDownEvent, ParentElement,
-    Pixels, StyledText, div, prelude::*, px, rgb, rgba,
+    Context, Div, FontWeight, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
+    StyledText, div, prelude::*, px, rgb, rgba,
 };
-use remacs_core::{Action, Button, CellStyle, Column, Field, Mark, Notice, Row, RowFace, Table};
+use remacs_core::{Action, CellStyle, Column, Field, Mark, Notice, Row, RowFace, Table};
 use remacs_theme::{color, font, glass};
 
-use crate::assets::CHEVRON_ICON;
 use crate::composition::Composition;
 use crate::display_line::DisplayLine;
 use crate::editor_view::EditorView;
@@ -15,17 +14,16 @@ use crate::highlights::region_style;
 use crate::preview_view::PREVIEW_WIDTH;
 use crate::widgets::{
     PressExt, Scrolled, StyleExt, fade_scrolled, icon, kbd, mark_badge, modified_dot, scrolled_by,
-    segment, segmented, shadow, state_letter, svg_icon, text_with_cursor,
+    shadow, state_letter, text_with_cursor,
 };
 
 /// Under where a window's text starts, as are other tops.
 const LIST_TOP: f32 = 8.0;
 const LIST_SIDE: f32 = 16.0;
 pub const LIST_BOTTOM: f32 = 60.0;
-const BAR_HEIGHT: f32 = 32.0;
 const HEADER_HEIGHT: f32 = 28.0;
 const SECTION_GAP: f32 = 8.0;
-pub const ROWS_TOP: f32 = LIST_TOP + BAR_HEIGHT + SECTION_GAP + HEADER_HEIGHT + SECTION_GAP;
+pub const ROWS_TOP: f32 = LIST_TOP + HEADER_HEIGHT + SECTION_GAP;
 const ROW_HEIGHT: f32 = 32.0;
 const ROW_GAP: f32 = 1.0;
 pub const ROW_PITCH: f32 = ROW_HEIGHT + ROW_GAP;
@@ -61,7 +59,7 @@ pub fn render_table(
     side: Option<Div>,
     cx: &mut Context<EditorView>,
 ) -> impl IntoElement + use<> {
-    let Table { crumbs, sort, columns, rows, activate, notice, .. } = table;
+    let Table { columns, rows, activate, .. } = table;
     let TableCursor { line: point_line, column: point_column, mut regions, composition } = cursor;
     regions.resize(rows.len(), None);
     let rows = rows.into_iter().zip(regions).enumerate().map(|(index, (row, region))| {
@@ -79,7 +77,6 @@ pub fn render_table(
         .overflow_hidden()
         .column()
         .gap(px(SECTION_GAP))
-        .child(render_bar(crumbs, sort, notice, cx))
         .child(render_header(columns))
         .child(fade_scrolled(rows, scrolled, rgba(glass::window_tint()).into()));
     div()
@@ -110,39 +107,8 @@ pub fn fits_preview(window_width: Pixels) -> bool {
     window_width >= px(MIN_LIST_WIDTH + PREVIEW_GAP + PREVIEW_WIDTH + 2.0 * LIST_SIDE)
 }
 
-fn render_bar(
-    crumbs: Vec<Button>,
-    sort: Vec<Button>,
-    notice: Option<Notice>,
-    cx: &mut Context<EditorView>,
-) -> Div {
-    let mut path = Vec::new();
-    for (index, crumb) in crumbs.into_iter().enumerate() {
-        if index > 0 {
-            path.push(
-                svg_icon(CHEVRON_ICON, 10.0, color::fg_muted()).flex_none().into_any_element(),
-            );
-        }
-        path.push(render_crumb(crumb, cx));
-    }
-    let options: Vec<Div> = sort
-        .into_iter()
-        .map(|option| clickable(segment(&option.label, option.selected), option.action, cx))
-        .collect();
-    let sort_label = div().ui().status_text(color::fg_faint()).child("Sort");
-    div()
-        .row(12.0)
-        .h(px(BAR_HEIGHT))
-        .pl(px(8.0))
-        .pr(px(4.0))
-        .child(div().row(2.0).min_w_0().children(path))
-        .child(div().flex_1())
-        .when(!options.is_empty(), |bar| bar.child(sort_label).child(segmented().children(options)))
-        .children(notice.map(render_notice))
-}
-
 /// What the rows are being edited for, with the keys that end it, on a warning tint.
-fn render_notice(notice: Notice) -> Div {
+pub fn render_notice(notice: Notice) -> Div {
     let notice_kbd =
         |key| kbd(key, false).bg(rgba(glass::field())).text_color(rgb(color::fg_on_warning()));
     let keys = notice.keys.iter().map(|&(keys, label)| {
@@ -163,29 +129,11 @@ fn render_notice(notice: Notice) -> Div {
         .children(keys)
 }
 
-fn render_crumb(crumb: Button, cx: &mut Context<EditorView>) -> AnyElement {
-    let selected = crumb.selected;
-    clickable(div(), crumb.action, cx)
-        .row(0.0)
-        .bar(26.0, 8.0)
-        .rounded(px(6.0))
-        .bordered(0x00000000)
-        .text(font::mono_size(), color::fg_dim())
-        // On a long path the outer directories give way, so the sort controls stay.
-        .when(!selected, |element| element.min_w_0())
-        .when(selected, |element| {
-            element
-                .flex_none()
-                .bg(rgba(glass::control()))
-                .border_color(rgba(glass::control_border()))
-                .text_color(rgb(color::fg_main()))
-                .shadow(vec![shadow(glass::shadow(0x99), 1.0, 2.0, 0.0)])
-        })
-        .child(div().min_w_0().truncate().child(crumb.label))
-        .into_any_element()
-}
-
-pub fn clickable(element: Div, action: Action, cx: &mut Context<EditorView>) -> Div {
+pub fn clickable<E: InteractiveElement>(
+    element: E,
+    action: Action,
+    cx: &mut Context<EditorView>,
+) -> E {
     element.on_press(cx, move |view, cx| view.run_action(&action, cx))
 }
 

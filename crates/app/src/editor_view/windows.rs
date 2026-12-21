@@ -6,29 +6,28 @@ use gpui::{
     Along, AnyElement, Bounds, Context, Div, Pixels, Point, Window, div, point, prelude::*, px,
     rgba, size,
 };
-use remacs_core::{Axis, Layout, WindowId};
+use remacs_core::{Axis, Layout, ToolbarButton, WindowId};
 use remacs_theme::{color, font, glass};
 
+use super::header::HeaderParts;
 use super::screen::full_screen_bounds;
 use super::{Divider, EditorView, ROW_MARGIN, placed};
 use crate::bottom_row::Hints;
 use crate::changes_view::render_changes;
 use crate::outline_view::{
-    fits_beside, max_outline_lines, render_text_side, render_toolbar, text_side_end,
+    beside_left, fits_beside, max_outline_lines, render_text_side, render_toolbar, text_side_end,
 };
 use crate::table_view::{
-    LIST_BOTTOM, ROW_PITCH, ROWS_TOP, TableCursor, down_to_the_row, fits_preview, render_table,
+    LIST_BOTTOM, ROW_PITCH, ROWS_TOP, TableCursor, down_to_the_row, fits_preview, render_notice,
+    render_table,
 };
 use crate::widgets::{PressExt, Scrolled, StyleExt};
 
-/// What a window is drawn as, and what of it goes elsewhere: its header's toolbar, its
-/// keys for the bottom row, its popups.
+/// What a window is drawn as, and what of it goes elsewhere: its title bar, its keys for
+/// the bottom row, its popups.
 pub(super) struct WindowParts {
     pub(super) body: AnyElement,
-    /// On its header's left: chips naming what it shows, in place of its title.
-    pub(super) tabs: Option<AnyElement>,
-    /// On its header's right.
-    pub(super) toolbar: Option<AnyElement>,
+    pub(super) header: HeaderParts,
     pub(super) hints: Hints,
     pub(super) popups: Vec<AnyElement>,
     /// Drawn as text, whose popups they are.
@@ -130,7 +129,7 @@ impl EditorView {
         let (frame_size, reserved) = (self.window_state.frame.size, self.window_state.reserved);
         // Tables and outlines are laid out in the window from where text starts down to the
         // pane, leaving under them room for the bottom row, which rides on the pane.
-        let rows_top = self.text_inset();
+        let rows_top = self.top_inset();
         let rows_area_height = frame_size.height - reserved - rows_top;
         let rows_area =
             Bounds::new(point(px(0.0), rows_top), size(frame_size.width, rows_area_height));
@@ -149,15 +148,18 @@ impl EditorView {
             self.render_outline(lines, rows_area_height, window, cx)
         };
         self.window_state.showing_rows = table.is_some() || outline.is_some();
-        let (mut tabs, mut toolbar, mut text_shown) = (None, None, false);
+        let (mut header, mut text_shown) = (HeaderParts::default(), false);
+        // Kept only while a well of choices is drawn.
+        let thumb = self.window_state.thumb.take();
         self.window_state.text_left = px(0.0);
         self.window_state.number_width = None;
         let (body, hints, popups) = match (table, outline) {
             _ if showing_screen => {
                 let controls = self.editor.text_controls().unwrap_or_default();
-                (tabs, toolbar) = self.render_header_controls(controls.tabs, controls.buttons, cx);
-                let inset = f32::from(self.text_inset());
-                let bounds = full_screen_bounds(frame_size, reserved, inset, self.screen_fills);
+                header.lead = controls.tabs.map(|tabs| self.render_header_tabs(tabs, cx));
+                header.toolbar = toolbar(controls.toolbar, cx);
+                let insets = (f32::from(self.top_inset()), f32::from(self.bottom_inset()));
+                let bounds = full_screen_bounds(frame_size, reserved, insets, self.screen_fills);
                 let body = match screen_owners.get(&window_name) {
                     Some(&owner) if owner != self.editor.displayed_window() => {
                         Some(placed(bounds).child(render_shown_elsewhere(owner, cx)))
@@ -174,8 +176,12 @@ impl EditorView {
                 };
                 (body.unwrap_or_else(div).into_any_element(), controls.hints, Vec::new())
             }
-            (None, Some((body, hints, outline_toolbar))) => {
-                toolbar = outline_toolbar;
+            (None, Some((body, hints, outline_toolbar, tabs))) => {
+                header.toolbar = outline_toolbar;
+                if !tabs.is_empty() {
+                    let tabs = self.render_choices(tabs, thumb, window, cx);
+                    header.column = Some((beside_left(), tabs));
+                }
                 (placed(rows_area).child(body).into_any_element(), hints, Vec::new())
             }
             (Some(mut table), _) => {
@@ -194,6 +200,16 @@ impl EditorView {
                 };
                 table.rows.truncate(table_rows + 1);
                 let hints = table.hints;
+                let crumbs = mem::take(&mut table.crumbs);
+                header.lead = (!crumbs.is_empty()).then(|| self.render_path(crumbs, cx));
+                header.lead_padded = header.lead.is_some();
+                let sort = mem::take(&mut table.sort);
+                if !sort.is_empty() {
+                    header.beside.push(self.render_choices(sort, thumb, window, cx));
+                }
+                header.beside.extend(
+                    table.notice.take().map(|notice| render_notice(notice).into_any_element()),
+                );
                 let side = match (table.changes.take(), table.preview.take()) {
                     _ if !fits_preview(frame_size.width) => None,
                     (Some(changes), _) => Some(render_changes(changes, cx)),
@@ -246,15 +262,18 @@ impl EditorView {
                     ))
                 });
                 let body = div().absolute().inset_0().child(body).children(side);
-                if !controls.toolbar.is_empty() {
-                    toolbar = Some(render_toolbar(controls.toolbar, cx).into_any_element());
-                }
+                header.toolbar = toolbar(controls.toolbar, cx);
                 text_shown = true;
                 (body.into_any_element(), controls.hints, popups)
             }
         };
-        WindowParts { body, tabs, toolbar, hints, popups, text_shown }
+        WindowParts { body, header, hints, popups, text_shown }
     }
+}
+
+/// `buttons` at the right of the window's title bar, unless there are none.
+fn toolbar(buttons: Vec<ToolbarButton>, cx: &mut Context<EditorView>) -> Option<AnyElement> {
+    (!buttons.is_empty()).then(|| render_toolbar(buttons, cx).into_any_element())
 }
 
 /// The direction a split's windows follow each other in.
@@ -296,20 +315,20 @@ pub(super) fn lay_out(
     }
 }
 
-/// A 1px line centered in a strip `grab` wide that dragging moves.
-/// A line between windows side by side goes on past the windows' area down to where
-/// their text ends, `text_bottom`, under the bottom row, where it takes no mouse: the
-/// key hints are often over it.
+/// A 1px line centered in a strip `grab` wide that dragging moves, over the title bars it
+/// crosses; and apart from them, to go under the bottom row, where a line between windows
+/// side by side goes on past the windows' area down to where their text ends,
+/// `text_bottom`, taking no mouse: the key hints are often over it.
 pub(super) fn render_dividers(
     dividers: &[Divider],
     grab: Pixels,
     (area_bottom, text_bottom): (Pixels, Pixels),
     cx: &mut Context<EditorView>,
-) -> Vec<Div> {
+) -> (Vec<Div>, Vec<Div>) {
     let line = |element: Div| element.bg(rgba(glass::ink(0x14)));
-    dividers
+    let (strips, below): (Vec<_>, Vec<_>) = dividers
         .iter()
-        .flat_map(|&divider| {
+        .map(|&divider| {
             let Bounds { origin, size } = divider.bounds;
             let reaches_text = divider.bounds.bottom() == area_bottom && text_bottom > area_bottom;
             let below = (divider.axis == Axis::Columns && reaches_text).then(|| {
@@ -331,9 +350,10 @@ pub(super) fn render_dividers(
                 view.divider_drag = Some(divider);
                 cx.notify();
             });
-            iter::once(strip).chain(below)
+            (strip, below)
         })
-        .collect()
+        .unzip();
+    (strips, below.into_iter().flatten().collect())
 }
 
 /// In place of a screen another window sizes; a click selects that window.

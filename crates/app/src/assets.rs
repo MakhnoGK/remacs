@@ -38,6 +38,7 @@ icons! {
     PACKAGE_ICON = "package.svg",
     SCRIPT_ICON = "script.svg",
     TERMINAL_ICON = "terminal.svg",
+    RESTORE_ICON = "restore.svg",
 }
 
 pub struct Assets;

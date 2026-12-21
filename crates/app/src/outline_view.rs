@@ -120,9 +120,14 @@ fn rows_height(window_height: Pixels, fact_count: usize, has_banner: bool) -> f3
     panes_height(window_height, has_banner) - 2.0 * PANE_PADDING - facts
 }
 
-/// The room under the tabs of the column at the right, for its rows or its commits.
+/// The room of the column at the right, for its rows; its tabs are in the title bar over it.
 pub fn beside_height(window_height: Pixels, has_banner: bool) -> f32 {
-    panes_height(window_height, has_banner) - HISTORY_HEADER_HEIGHT - HISTORY_HEADER_GAP
+    panes_height(window_height, has_banner)
+}
+
+/// Where the column at the right starts in the window.
+pub fn beside_left() -> Pixels {
+    text_side_end(PANE_WIDTH)
 }
 
 /// Whether a window this wide has room for the history beside the pane.
@@ -137,7 +142,8 @@ pub fn fits_beside(window_width: Pixels, width: f32) -> bool {
 
 /// How many commits fit under the history's header in a window this tall.
 pub fn fitting_commits(window_height: Pixels, has_banner: bool) -> usize {
-    let commits = beside_height(window_height, has_banner) / COMMIT_HEIGHT;
+    let room = beside_height(window_height, has_banner) - HISTORY_HEADER_HEIGHT;
+    let commits = (room - HISTORY_HEADER_GAP) / COMMIT_HEIGHT;
     commits.floor().max(0.0) as usize
 }
 
@@ -189,8 +195,7 @@ pub fn render_outline(
         Some(mut side) => {
             side.facts = outline.facts;
             let (scrolled, shift) = (scrolled.rows, scrolled.rows_shift);
-            let beside = conflict
-                .unwrap_or_else(|| render_beside_rows(outline.tabs, rows, scrolled, shift, cx));
+            let beside = conflict.unwrap_or_else(|| render_beside_rows(rows, scrolled, shift));
             let pane = side_pane(side, PANE_WIDTH, window_height, has_banner, cx);
             (pane, Some(beside))
         }
@@ -199,7 +204,7 @@ pub fn render_outline(
             let side = conflict.or_else(|| {
                 let (scrolled, shift) = (scrolled.history, scrolled.history_shift);
                 let history = outline.history;
-                history.map(|history| render_history(history, outline.tabs, scrolled, shift, cx))
+                history.map(|history| render_history(history, scrolled, shift, cx))
             });
             let (scrolled, shift) = (scrolled.rows, scrolled.rows_shift);
             (pane_column(facts, rows, scrolled, shift, PANE_WIDTH), side)

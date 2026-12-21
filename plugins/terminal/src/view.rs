@@ -9,7 +9,7 @@ use alacritty_terminal::term::TermMode;
 use remacs_core::{
     Buffer, BufferLook, CommandResult, Editor, Icon, Key, KeyCode, Pane, PaneBody, PaneButton,
     Screen, ScreenBanner, ScreenMouse, ScreenNotice, ScreenPadding, ScreenPointer, ScreenSize,
-    ScreenSource, StatusItem, StatusSegment, Tab, Tabs, TextControls, Tone,
+    ScreenSource, StatusItem, StatusSegment, Tab, Tabs, TextControls, Tone, ToolbarButton,
 };
 use remacs_files::abbreviate_home;
 use remacs_files::links::follow;
@@ -235,10 +235,16 @@ pub fn controls(editor: &Editor) -> Option<TextControls> {
         (Phase::Failed(_), _) => FAILED_HINTS,
         _ => WINDOW_HINTS,
     };
-    // No tabs: the title bar names it as its program does, the others are a C-x b or ⌘{ ⌘}
-    // away, and the panel keeps them all.
+    // Its chips stand in place of its name, in the capsule with macOS's window buttons.
     Some(TextControls {
-        buttons: vec![button("Restore to panel", "⌘↩", MAXIMIZE)],
+        toolbar: vec![ToolbarButton {
+            icon: Icon::Restore,
+            label: "Restore to panel (⌘↩)".into(),
+            count: None,
+            enabled: true,
+            action: Rc::new(|editor: &mut Editor| run(editor, MAXIMIZE)),
+        }],
+        tabs: Some(tabs(editor, id)),
         hints,
         ..TextControls::default()
     })

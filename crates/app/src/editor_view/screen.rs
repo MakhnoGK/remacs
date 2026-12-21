@@ -4,24 +4,22 @@ use gpui::{
     AnyElement, Bounds, Context, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
     ScrollWheelEvent, SharedString, Size, Window, div, point, prelude::*, px, size,
 };
-use remacs_core::{PaneButton, ScreenButton, ScreenMouse, ScreenPointer, ScreenSize, Tabs};
+use remacs_core::{ScreenButton, ScreenMouse, ScreenPointer, ScreenSize, Tabs};
 use remacs_theme::font;
 
 use super::EditorView;
 use super::text::cached_metrics;
 use crate::key_input::to_modifiers;
-use crate::pane_view::render_button;
 use crate::screen_view::{Cell as ScreenCell, cell_at, render_screen, screen_size};
 use crate::tabs_view::render_tabs;
 use crate::text_zoom::TextZoom;
-use crate::widgets::StyleExt;
 
 /// Around the window buffer's screen: its sides, and under it, more than the text keeps
 /// clear of the capsules.
 const SCREEN_SIDE: f32 = 24.0;
 const SCREEN_BOTTOM_GAP: f32 = 8.0;
-/// Kept clear of chips on the header's right, for the terminal's one button.
-const HEADER_BUTTONS_WIDTH: f32 = 200.0;
+/// Kept clear of chips at the title bar's right, for the terminal's one button there.
+const HEADER_TOOLBAR_WIDTH: f32 = 72.0;
 
 /// Where a screen's cells are drawn, to map the mouse to them.
 #[derive(Clone)]
@@ -62,18 +60,18 @@ pub(super) fn screen_button(button: MouseButton) -> ScreenButton {
     }
 }
 
-/// Where the window buffer's screen is drawn in a window laid out in `frame`, the capsules'
-/// `text_inset` clear of its top, of the pane `reserved` under it and of the bottom row
-/// riding on the pane. One that `fills` the window goes down to the margin its sides have:
-/// the bottom row then shows over it only for a while.
+/// Where the window buffer's screen is drawn in a window laid out in `frame`, `insets` clear
+/// of the title bar at its top and of the capsules at its bottom, over the pane `reserved`
+/// under it with the bottom row riding on the pane. One that `fills` the window goes down to
+/// the margin its sides have: the bottom row then shows over it only for a while.
 pub(super) fn full_screen_bounds(
     frame: Size<Pixels>,
     reserved: Pixels,
-    text_inset: f32,
+    (top, bottom): (f32, f32),
     fills: bool,
 ) -> Bounds<Pixels> {
-    let origin = point(px(SCREEN_SIDE), px(text_inset));
-    let bottom = if fills { SCREEN_SIDE } else { text_inset + SCREEN_BOTTOM_GAP };
+    let origin = point(px(SCREEN_SIDE), px(top));
+    let bottom = if fills { SCREEN_SIDE } else { bottom + SCREEN_BOTTOM_GAP };
     let height = frame.height - origin.y - px(bottom) - reserved;
     Bounds::new(origin, size(frame.width - px(2.0 * SCREEN_SIDE), height))
 }
@@ -220,22 +218,11 @@ impl EditorView {
         }
     }
 
-    /// Chips for the left of a screen's header and buttons for its right.
-    pub(super) fn render_header_controls(
-        &self,
-        tabs: Option<Tabs>,
-        buttons: Vec<PaneButton>,
-        cx: &mut Context<Self>,
-    ) -> (Option<AnyElement>, Option<AnyElement>) {
+    /// Chips for a screen in its title bar, at its left, as many as fit.
+    pub(super) fn render_header_tabs(&self, tabs: Tabs, cx: &mut Context<Self>) -> AnyElement {
         let width = f32::from(self.window_state.clip.size.width);
-        let room = width - self.header_left() - HEADER_BUTTONS_WIDTH;
-        let tabs = tabs.map(|tabs| render_tabs(tabs, room, cx).into_any_element());
-        let buttons = (!buttons.is_empty()).then(|| {
-            let buttons = buttons.into_iter().map(|button| render_button(button, cx));
-            let row = div().flex().gap(px(6.0)).ui().text_size(px(font::status_size()));
-            row.children(buttons).into_any_element()
-        });
-        (tabs, buttons)
+        let room = width - self.lead_start() - HEADER_TOOLBAR_WIDTH;
+        render_tabs(tabs, room, true, cx).into_any_element()
     }
 }
 
@@ -248,19 +235,19 @@ mod tests {
     }
 
     #[test]
-    fn full_screen_clears_the_capsules_the_pane_and_the_row_over_it() {
-        let (frame, top) = (size(px(800.0), px(600.0)), 58.0);
-        let bottom = top + SCREEN_BOTTOM_GAP;
+    fn full_screen_clears_the_title_bar_the_pane_and_the_row_over_it() {
+        let (frame, insets @ (top, inset)) = (size(px(800.0), px(600.0)), (62.0, 58.0));
+        let bottom = inset + SCREEN_BOTTOM_GAP;
         assert_eq!(
-            full_screen_bounds(frame, px(0.0), top, false),
+            full_screen_bounds(frame, px(0.0), insets, false),
             bounds(SCREEN_SIDE, top, 752.0, 600.0 - top - bottom)
         );
         assert_eq!(
-            full_screen_bounds(frame, px(100.0), top, false).size.height,
+            full_screen_bounds(frame, px(100.0), insets, false).size.height,
             px(600.0 - top - 100.0 - bottom)
         );
         assert_eq!(
-            full_screen_bounds(frame, px(0.0), top, true).size.height,
+            full_screen_bounds(frame, px(0.0), insets, true).size.height,
             px(600.0 - top - SCREEN_SIDE),
             "filling the window, under the bottom row"
         );

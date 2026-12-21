@@ -3,34 +3,69 @@
 
 use std::rc::Rc;
 
-use gpui::{Context, Div, ParentElement, Styled, div, prelude::*, px, rgb, rgba};
+use gpui::{
+    Context, Div, FontWeight, ParentElement, Stateful, Styled, div, prelude::*, px, rgb, rgba,
+};
 use remacs_core::{Editor, Tab, TabState, Tabs};
 use remacs_theme::{color, font, glass};
 
 use crate::assets::{CHEVRON_DOWN_ICON, PLUS_ICON};
 use crate::editor_view::EditorView;
 use crate::table_view::clickable;
-use crate::widgets::{PILL_ITEM_HEIGHT, PILL_ITEM_RADIUS, StyleExt, svg_icon};
+use crate::widgets::{
+    PILL_BUTTON_WIDTH, PILL_ITEM_HEIGHT, PILL_ITEM_RADIUS, StyleExt, TOOL_HEIGHT, TOOL_RADIUS,
+    WELL_INSET, WELL_ITEM_RADIUS, control, segmented, svg_icon, tooltip,
+};
 
 /// Of chips and of toolbar buttons, which sit in pills.
 pub const CHIP_HEIGHT: f32 = PILL_ITEM_HEIGHT;
-const GAP: f32 = 6.0;
-/// Of a chip's padding, border and dots, beside its label's characters.
+const CHIP_PADDING: f32 = 10.0;
+/// Of a chip's padding and dots, beside its label's characters.
 const CHIP_CHROME: f32 = 40.0;
-/// A monospace character's advance, in ems.
+/// Of a character's advance, in ems, the widest the interface font's average gets.
 const CHAR_ADVANCE: f32 = 0.61;
 const OVERFLOW_WIDTH: f32 = 52.0;
 
-/// As many chips as fit in `width`, the selected one always; the rest behind `+N`.
-pub fn render_tabs(tabs: Tabs, width: f32, cx: &mut Context<EditorView>) -> Div {
+/// How chips sit: side by side in a pill, or in a well of the title bar with the `+` a flat
+/// button after it.
+struct ChipLook {
+    gap: f32,
+    radius: f32,
+    /// From the chips' end to the `+`.
+    add_gap: f32,
+    add_height: f32,
+    add_radius: f32,
+}
+
+const IN_PILL: ChipLook = ChipLook {
+    gap: 4.0,
+    radius: PILL_ITEM_RADIUS,
+    add_gap: 4.0,
+    add_height: CHIP_HEIGHT,
+    add_radius: PILL_ITEM_RADIUS,
+};
+const IN_WELL: ChipLook = ChipLook {
+    gap: 2.0,
+    radius: WELL_ITEM_RADIUS,
+    add_gap: 6.0,
+    add_height: TOOL_HEIGHT,
+    add_radius: TOOL_RADIUS,
+};
+
+/// As many chips as fit in `width`, the selected one always; the rest behind `+N`. `in_well`,
+/// in the title bar, they sit in a well.
+pub fn render_tabs(tabs: Tabs, width: f32, in_well: bool, cx: &mut Context<EditorView>) -> Div {
+    let look = if in_well { &IN_WELL } else { &IN_PILL };
     let Tabs { tabs, list, add } = tabs;
     let widths: Vec<f32> = tabs.iter().map(chip_width).collect();
     let selected = tabs.iter().position(|tab| tab.selected);
-    let room = width - CHIP_HEIGHT - GAP;
+    let well_sides = if in_well { 2.0 * (WELL_INSET.0 + 1.0) } else { 0.0 };
+    let room = width - PILL_BUTTON_WIDTH - look.add_gap - well_sides;
+    let gap = look.gap;
     let mut shown = vec![false; tabs.len()];
     let mut used = selected.map_or(0.0, |index| {
         shown[index] = true;
-        widths[index] + GAP
+        widths[index] + gap
     });
     for (index, chip) in widths.iter().enumerate() {
         if shown[index] {
@@ -38,66 +73,67 @@ pub fn render_tabs(tabs: Tabs, width: f32, cx: &mut Context<EditorView>) -> Div 
         }
         let hidden_after = shown.iter().filter(|shown| !**shown).count() > 1;
         let reserve = if hidden_after { OVERFLOW_WIDTH } else { 0.0 };
-        if used + chip + GAP + reserve > room {
+        if used + chip + gap + reserve > room {
             break;
         }
-        used += chip + GAP;
+        used += chip + gap;
         shown[index] = true;
     }
     let hidden = shown.iter().filter(|shown| !**shown).count();
-    let chips: Vec<Div> = tabs
-        .into_iter()
-        .zip(shown)
-        .filter_map(|(tab, shown)| shown.then(|| render_tab(tab, cx)))
+    let chips: Vec<_> = (tabs.into_iter().zip(shown).enumerate())
+        .filter_map(|(index, (tab, shown))| shown.then(|| render_tab(index, tab, look, cx)))
         .collect();
     let add_button = div()
         .row(0.0)
         .flex_none()
         .justify_center()
-        .size(px(CHIP_HEIGHT))
-        .rounded(px(PILL_ITEM_RADIUS))
-        .bordered(glass::ink(0x2e))
-        .border_dashed()
-        .cursor_pointer()
-        .child(svg_icon(PLUS_ICON, 12.0, color::fg_dim()));
-    div()
-        .row(GAP)
+        .h(px(look.add_height))
+        .min_w(px(PILL_BUTTON_WIDTH))
+        .rounded(px(look.add_radius))
+        .child(svg_icon(PLUS_ICON, 14.0, color::fg_body()));
+    let add_button = control("add-chip", add_button, false).tooltip(tooltip("New"));
+    let chips = div()
+        .row(gap)
         .flex_none()
         .children(chips)
-        .when(hidden > 0, |row| row.child(render_overflow(hidden, list, cx)))
-        .child(clickable(add_button, command_action(add), cx))
+        .when(hidden > 0, |row| row.child(render_overflow(hidden, list, look, cx)));
+    let chips = if in_well { segmented().child(chips) } else { chips };
+    div().row(look.add_gap).flex_none().child(chips).child(clickable(
+        add_button,
+        command_action(add),
+        cx,
+    ))
 }
 
 fn chip_width(tab: &Tab) -> f32 {
     CHIP_CHROME + tab.label.chars().count() as f32 * font::status_size() * CHAR_ADVANCE
 }
 
-/// A chip `gap` apart from its children, on `background` within `border`.
-fn chip(gap: f32, background: u32, border: u32) -> Div {
-    div()
-        .row(gap)
-        .flex_none()
-        .bar(CHIP_HEIGHT, 9.0)
-        .rounded_fill(PILL_ITEM_RADIUS, background)
-        .bordered(border)
-        .cursor_pointer()
+/// A chip `gap` apart from its children.
+fn chip(gap: f32, look: &ChipLook) -> Div {
+    let chip = div().row(gap).flex_none().bar(CHIP_HEIGHT, CHIP_PADDING);
+    chip.rounded(px(look.radius)).ui().font_weight(FontWeight::MEDIUM)
 }
 
-fn render_tab(tab: Tab, cx: &mut Context<EditorView>) -> Div {
+/// Raised while selected; a failed program's in the error color, an ended one's faint.
+fn render_tab(
+    index: usize,
+    tab: Tab,
+    look: &ChipLook,
+    cx: &mut Context<EditorView>,
+) -> Stateful<Div> {
     let Tab { label, selected, state, activity, bell, editing, action } = tab;
-    let (background, border, text) = match state {
-        _ if selected => (glass::selection(), glass::ink(0x24), color::fg_main()),
-        TabState::Exited(code) if code != 0 => {
-            (color::error() << 8 | 0x1a, color::error() << 8 | 0x66, color::fg_flagged())
-        }
-        TabState::Exited(_) => (glass::ink(0x0d), glass::ink(0x17), color::fg_faint()),
-        _ => (glass::ink(0x0d), glass::ink(0x17), color::fg_body()),
+    let text = match state {
+        _ if selected => color::fg_main(),
+        TabState::Exited(code) if code != 0 => color::fg_flagged(),
+        TabState::Exited(_) => color::fg_faint(),
+        _ => color::fg_dim(),
     };
     let dot = if bell { color::warning() } else { color::accent() };
-    let chip = chip(7.0, background, border)
+    let chip = chip(6.0, look)
         .relative()
         .whitespace_nowrap()
-        .mono_status(text)
+        .status_text(text)
         .when(state == TabState::Running, |chip| chip.child(running_dot()))
         .child(editing.unwrap_or(label))
         .map(|chip| match state {
@@ -105,7 +141,7 @@ fn render_tab(tab: Tab, cx: &mut Context<EditorView>) -> Div {
             _ => chip,
         })
         .when(activity || bell, |chip| chip.child(corner_dot(dot)));
-    clickable(chip, action, cx)
+    clickable(control(("chip", index), chip, selected), action, cx)
 }
 
 /// A dot `size` pixels across in `fill`, ringed by `ring`, with alpha.
@@ -132,13 +168,17 @@ fn corner_dot(tone: u32) -> Div {
     dot(8.0, tone, color::bg_main() << 8 | 0xf2).absolute().top(px(-3.0)).right(px(-3.0))
 }
 
-fn render_overflow(hidden: usize, list: &'static str, cx: &mut Context<EditorView>) -> Div {
-    let accent = color::accent() << 8;
-    let chip = chip(5.0, accent | 0x1f, accent | 0x66)
-        .mono_status(color::fg_main())
+fn render_overflow(
+    hidden: usize,
+    list: &'static str,
+    look: &ChipLook,
+    cx: &mut Context<EditorView>,
+) -> Stateful<Div> {
+    let chip = chip(5.0, look)
+        .status_text(color::fg_dim())
         .child(format!("+{hidden}"))
-        .child(svg_icon(CHEVRON_DOWN_ICON, 9.0, color::fg_main()));
-    clickable(chip, command_action(list), cx)
+        .child(svg_icon(CHEVRON_DOWN_ICON, 9.0, color::fg_dim()));
+    clickable(control("overflow-chip", chip, false), command_action(list), cx)
 }
 
 fn command_action(command: &'static str) -> remacs_core::Action {

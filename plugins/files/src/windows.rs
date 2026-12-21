@@ -16,8 +16,6 @@ pub struct WindowsSettings {
     pub min_lines: usize,
     /// Columns each half of a window split side by side keeps at least.
     pub min_columns: usize,
-    /// Pixels of the strip naming the buffer at the top of a window under another.
-    pub header_height: f32,
     /// Lines or columns `C-x ^`, `C-x }` and `C-x {` move a window's edge by.
     pub resize_step: usize,
     /// Pixels of the strip around the 1px line between windows where the mouse drags it.
@@ -31,7 +29,6 @@ impl Default for WindowsSettings {
         Self {
             min_lines: 4,
             min_columns: 20,
-            header_height: 28.0,
             resize_step: 2,
             divider_grab_width: 6.0,
             inactive_opacity: 0.85,
@@ -45,9 +42,6 @@ impl Section for WindowsSettings {
     fn check(&self) -> Result<(), String> {
         if self.min_lines == 0 || self.min_columns == 0 || self.resize_step == 0 {
             return Err("min-lines, min-columns and resize-step must be at least 1".into());
-        }
-        if !(16.0..=64.0).contains(&self.header_height) {
-            return Err("header-height must be 16 to 64".into());
         }
         if !(1.0..=16.0).contains(&self.divider_grab_width) {
             return Err("divider-grab-width must be 1 to 16".into());

@@ -390,9 +390,9 @@ impl EditorView {
         let (frame, reserved) = (self.window_state.frame.size, self.window_state.reserved);
         // Point stays above the footer fade; lines under it are drawn but not counted.
         let line_height = px(self.text_font().line_height);
-        let text_inset = self.text_inset();
-        let text_height = frame.height - text_inset - reserved;
-        let clear_rows = ((text_height - text_inset) / line_height).floor().max(1.0) as usize;
+        let (top_inset, bottom_inset) = (self.top_inset(), self.bottom_inset());
+        let text_height = frame.height - top_inset - reserved;
+        let clear_rows = ((text_height - bottom_inset) / line_height).floor().max(1.0) as usize;
         let drawn_rows = (text_height / line_height).ceil() as usize;
         self.editor.viewport.set_height(clear_rows);
         // Without room above, the top fade is over the first line, which point keeps off.
@@ -486,12 +486,14 @@ impl EditorView {
         let rows_top = fade_room - line_height * (top - first_drawn as f32);
         let rows = div().relative().top(rows_top).column().children(lines);
         let rows = rows.children(changes).child(toggles);
-        // Over the room above, else over the top margin's line.
+        // Lines scrolled past go on under the title bar, which blurs them; unblurred they fade
+        // over the room above, and with none, over the top margin's line.
         let top_fade_height = if faded_above { fade_room } else { line_height };
-        let top_fade = (top > 0.0).then(|| edge_fade(Edge::Top, top_fade_height.into(), glass));
+        let top_fade = (top > 0.0 && !(faded_above && glass::blurs()))
+            .then(|| edge_fade(Edge::Top, top_fade_height.into(), glass));
         let bottom_fade = (first_row + clear_rows < shown_lines.rows())
-            .then(|| edge_fade(Edge::Bottom, text_inset.into(), glass));
-        let body = div().absolute().top(text_inset - fade_room);
+            .then(|| edge_fade(Edge::Bottom, bottom_inset.into(), glass));
+        let body = div().absolute().top(top_inset - fade_room);
         let body = body.left(self.window_state.text_left).right_0();
         let body = body.bottom(reserved).overflow_hidden().child(rows);
         let body = body.children(top_fade).children(bottom_fade).into_any_element();

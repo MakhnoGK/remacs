@@ -229,24 +229,37 @@ thickness = 3
 # Whether completions naming a color show it in place of their kind.
 completion = true
 
-[capsules]
-# Pills as round as they are tall, alike over the window's top and bottom. The window has
-# no title bar: macOS's window buttons, the window's title, a terminal's chips and
-# toolbars sit in capsules over its top, the echo area, the keys and the status over its
-# bottom, and text and terminals go on under them, faded. The title drags the window; a
-# double click on it zooms it.
+[title-bar]
+# A bar of glass over the top of each window, as wide as it: its name (with macOS's window
+# buttons in the frame's top left corner), a terminal's chips or a listing's path in its
+# place, and its toolbar at the right. Text and terminals scrolled past go on under it,
+# blurred. Bars at the frame's top drag the window; a double click on one zooms it.
 
-# Pixels from the window's top, sides and bottom to the capsules, and to the pane under
-# the text: 4 to 32.
+# Pixels the bar is tall: 36 to 80. macOS's window buttons, 14 across, are as far from its
+# left as from its top; they move to a new height once Remacs starts again.
+height = 52
+
+# Of its tint, the theme's background: 0.0 (clear) to 1.0 (opaque).
+opacity = 0.6
+
+# Pixels what is under the bar is blurred by: 0 (sharp) to 64. macOS only; [glass]
+# blur = 0 leaves it sharp too.
+blur = 10
+
+[capsules]
+# Pills as round as they are tall over the frame's bottom: the echo area, the keys and the
+# status. Text and terminals go on under them, faded.
+
+# Pixels from the window's sides and bottom to the capsules, and to the pane under the
+# text: 4 to 32.
 margin = 14
 
 # Pixels the capsules are tall: 28 to 48. What sits in one, 24 tall, is as far from its
-# ends as from its top and bottom, as macOS's window buttons, 14 across, are in theirs;
-# the buttons move to a new margin or height once Remacs starts again.
+# ends as from its top and bottom.
 height = 34
 
-# Pixels between the capsules and the text or terminal clear of them while nothing is
-# scrolled past: 0 to 32.
+# Pixels between the title bar or the capsules and the text or terminal clear of them
+# while nothing is scrolled past: 0 to 32.
 text-gap = 10
 
 [transitions]
@@ -267,3 +280,8 @@ popup-duration = 100
 pane-slide = 16
 prompt-slide = 8
 popup-slide = 4
+
+# Milliseconds the raised thumb under the selected choice takes to slide to another in the
+# title bar, like the sort of a listing or the git status's tabs: 0 to 1000; 0 moves it at
+# once. Hovering and pressing a button light it at once.
+segment-duration = 240

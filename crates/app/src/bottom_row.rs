@@ -4,8 +4,8 @@
 //! width only, and a message is cut where the keys begin.
 
 use gpui::{
-    AnyElement, Context, Div, IntoElement, MouseButton, ParentElement, Pixels, SharedString,
-    Window, black, div, font, prelude::*, px, rgb, rgba,
+    AnyElement, Context, Div, IntoElement, MouseButton, ParentElement, Pixels, Window, div,
+    prelude::*, px, rgb, rgba,
 };
 use remacs_core::{Binding, EchoMessage, Key, MessageKind, describe_sequence};
 use remacs_theme::{color, font as theme_font, glass};
@@ -13,7 +13,7 @@ use remacs_theme::{color, font as theme_font, glass};
 use crate::editor_view::EditorView;
 use crate::widgets::{
     PILL_ITEM_HEIGHT, PILL_ITEM_PADDING, PressExt, StyleExt, bottom_centered, glass_surface, kbd,
-    key_caps, key_hint, pill, pill_inset, pill_item, pill_separator, text_run,
+    key_caps, key_hint, pill, pill_inset, pill_item, pill_separator, text_width,
 };
 
 /// Keys and what they do.
@@ -379,17 +379,6 @@ fn hint_width(keys: &str, label: &str, window: &Window) -> Pixels {
         let cap_width = text_width(cap, theme_font::mono(), theme_font::small_size(), window);
         sum + cap_width + px(2.0 * KEY_CAP_INSET + ITEM_GAP)
     })
-}
-
-fn text_width(text: &str, family: impl Into<SharedString>, size: f32, window: &Window) -> Pixels {
-    if text.is_empty() {
-        return px(0.0);
-    }
-    let run = text_run(text.len(), font(family), black());
-    window
-        .text_system()
-        .shape_line(SharedString::from(text.to_owned()), px(size), &[run], None)
-        .width
 }
 
 /// Lines and runs of spaces joined by one space.

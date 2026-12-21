@@ -31,8 +31,8 @@ pub struct Outline {
     pub banner: Option<Banner>,
     /// At the right of the title bar, e.g. Pull and Push.
     pub toolbar: Vec<ToolbarButton>,
-    /// Atop the column at the right: what it shows, e.g. the changes or the history; a
-    /// click switches.
+    /// In a capsule over the column at the right: what it shows, e.g. the changes or the
+    /// history; a click switches.
     pub tabs: Vec<Button>,
     /// At the left under the facts, its own facts left out, e.g. the changed files; the
     /// rows then go at the right under the tabs, in place of the history.

@@ -120,7 +120,8 @@ fn render_toolbar(pane: &Pane, chrome: &PaneChrome, cx: &mut Context<EditorView>
             let switch = if chrome.switch.is_empty() { 0.0 } else { SWITCH_WIDTH };
             let room =
                 f32::from(chrome.window_width) - 2.0 * pane_margin() - switch - TOOLBAR_RIGHT;
-            toolbar.child(render_tabs(tabs.clone(), room, cx)).child(div().flex_1())
+            let tabs = render_tabs(tabs.clone(), room, false, cx).id("pane-tabs");
+            toolbar.child(tabs).child(div().flex_1())
         }
         None => toolbar
             .when(chrome.switch.is_empty(), |toolbar| toolbar.pl(px(14.0)))
