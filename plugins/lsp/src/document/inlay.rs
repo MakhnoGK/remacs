@@ -127,16 +127,28 @@ pub(crate) fn decode(
     hints
 }
 
+/// Hints a server found in `range` of `text`.
+pub(crate) struct FoundHints {
+    pub text: Snapshot,
+    pub range: Range<usize>,
+    pub hints: Vec<Hint>,
+}
+
 /// A document's hints and what was asked for them.
 #[derive(Default)]
 pub(super) struct Hints {
     /// As of the buffer's text, of the kinds shown, in order.
     shown: Vec<Hint>,
-    /// The version, the server's refreshes and the hintings when last asked, and the bytes
-    /// of the lines asked.
-    asked: Option<((i32, u64, u64), Range<usize>)>,
+    /// The version, the server's refreshes and the hintings `asked` is of.
+    asked_as: (i32, u64, u64),
+    /// The bytes of the lines asked for, around those each window shows.
+    asked: Vec<Range<usize>>,
     /// Lines drawn outside those asked woke the editor, to ask for them.
     woken: Cell<bool>,
+}
+
+fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
 }
 
 impl Hints {
@@ -165,48 +177,73 @@ fn line_bytes(text: &Snapshot, lines: Range<usize>) -> Range<usize> {
 }
 
 impl Document {
-    /// Asks for the hints of the `lines` in view, with as many more on each side, unless
-    /// they were asked of this version, refresh and hinting; takes those found, of the
-    /// kinds shown, moved onto the text since.
-    pub(super) fn update_hints(&mut self, hinting: Hinting, lines: Option<Range<usize>>) {
+    /// Asks for the hints of the lines each of the `views` of the buffer shows, with as
+    /// many more on each side, unless they were asked of this version, refresh and hinting;
+    /// takes those found, of the kinds shown, moved onto the text since. Keeps only the
+    /// hints around the lines some window shows.
+    pub(super) fn update_hints(&mut self, hinting: Hinting, views: &[Range<usize>]) {
         if !hinting.shown() {
             self.hints = Hints::default();
             self.client.take_inlay_hints(&self.path);
             return;
         }
         let text = self.sent_text();
-        let asked = (self.version, self.client.inlay_hint_refreshes(), hinting.changes);
-        if let Some(lines) = lines {
-            let in_view = line_bytes(&text, lines.clone());
-            let covered = self.hints.asked.as_ref().is_some_and(|(was, bytes)| {
-                *was == asked && bytes.start <= in_view.start && in_view.end <= bytes.end
-            });
-            if !covered {
-                let margin = lines.len();
-                let range =
-                    line_bytes(&text, lines.start.saturating_sub(margin)..lines.end + margin);
-                let (uri, path) = (self.uri.clone(), self.path.clone());
-                let text = text.clone();
-                self.client.send(Outgoing::InlayHints { uri, path, text, range: range.clone() });
-                self.hints.asked = Some((asked, range));
-                self.hints.woken.set(false);
-            }
+        let asked_as = (self.version, self.client.inlay_hint_refreshes(), hinting.changes);
+        if self.hints.asked_as != asked_as {
+            self.hints.asked_as = asked_as;
+            self.hints.asked.clear();
         }
-        if let Some((found_in, found)) = self.client.take_inlay_hints(&self.path) {
-            let mut shown: Vec<_> =
-                found.into_iter().filter(|hint| hinting.kinds.shows(hint.kind)).collect();
-            if let Some(edit) = text.edit_from(&found_in) {
-                shift(&mut shown, edit);
+        let in_view: Vec<_> = views.iter().map(|lines| line_bytes(&text, lines.clone())).collect();
+        for (lines, in_view) in views.iter().zip(&in_view) {
+            if self.hints.asked.iter().any(|asked| holds(asked, in_view)) {
+                continue;
             }
-            self.hints.shown = shown;
+            let margin = lines.len();
+            let range = line_bytes(&text, lines.start.saturating_sub(margin)..lines.end + margin);
+            let (uri, path) = (self.uri.clone(), self.path.clone());
+            let text = text.clone();
+            self.client.send(Outgoing::InlayHints { uri, path, text, range: range.clone() });
+            self.hints.asked.push(range);
+            self.hints.woken.set(false);
+        }
+        if !views.is_empty() {
+            // Ends included, as a window may show only an empty last line, at the end.
+            let shown = |asked: &Range<usize>| {
+                in_view.iter().any(|bytes| asked.start <= bytes.end && bytes.start <= asked.end)
+            };
+            self.hints.asked.retain(shown);
+        }
+        let answers = self.client.take_inlay_hints(&self.path);
+        let answered = !answers.is_empty();
+        for FoundHints { text: found_in, range, hints } in answers {
+            let mut found: Vec<_> =
+                hints.into_iter().filter(|hint| hinting.kinds.shows(hint.kind)).collect();
+            let edit = text.edit_from(&found_in);
+            let moved = |offset| edit.map_or(offset, |edit| edit.moved(offset));
+            if let Some(edit) = edit {
+                shift(&mut found, edit);
+            }
+            let range = moved(range.start)..moved(range.end);
+            // Servers may answer with hints at the range's end too: those at the end of the
+            // text are the range's alone; at a line after it, another range may own them.
+            let replaced = |hint: &Hint| {
+                range.contains(&hint.offset)
+                    || hint.offset == range.end && (range.end == text.len() || found.contains(hint))
+            };
+            self.hints.shown.retain(|hint| !replaced(hint));
+            self.hints.shown.extend(found);
+        }
+        let asked = &self.hints.asked;
+        if !asked.is_empty() {
+            let kept = |hint: &Hint| {
+                asked.iter().any(|bytes| (bytes.start..=bytes.end).contains(&hint.offset))
+            };
+            self.hints.shown.retain(kept);
+        }
+        if answered {
+            self.hints.shown.sort_by_key(|hint| hint.offset);
         }
     }
-}
-
-/// The lines of the window buffer in view, to ask hints for.
-pub(super) fn lines_in_view(editor: &Editor) -> Range<usize> {
-    let shown = editor.window_buffer().shown_lines();
-    editor.viewport.first_line..editor.viewport.last_line(&shown) + 1
 }
 
 /// The hints the window buffer's servers found before offsets in `bytes`, its end too.
@@ -217,10 +254,8 @@ pub(crate) fn inlay_hints(editor: &Editor, bytes: Range<usize>) -> Vec<InlayHint
         return Vec::new();
     };
     let mut hints = Vec::new();
-    for Hints { shown, asked, woken } in documents.list.iter().map(|document| &document.hints) {
-        let unasked = asked
-            .as_ref()
-            .is_some_and(|(_, asked)| bytes.start < asked.start || bytes.end > asked.end);
+    for Hints { shown, asked, woken, .. } in documents.list.iter().map(|document| &document.hints) {
+        let unasked = !asked.is_empty() && !asked.iter().any(|asked| holds(asked, &bytes));
         if unasked && !woken.replace(true) {
             editor.notifier()();
         }
@@ -291,38 +326,34 @@ mod tests {
         assert_eq!(toggle_title(&editor), "Hide Inlay Hints");
     }
 
-    #[test]
-    fn the_lines_in_view_are_asked_for_and_their_hints_shown() {
-        use std::time::{Duration, Instant};
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
 
-        use remacs_core::Buffer;
+    use remacs_core::Buffer;
 
-        let root = std::env::temp_dir().join(format!("remacs-inlay-{}", std::process::id()));
+    /// An editor with `text` in a plain text buffer, whose server offers hints and sends
+    /// each of `replies` once it was asked for hints as many times as it says; and the
+    /// directory with `input`, all the server was sent.
+    fn hinting_editor(test: &str, text: &str, replies: &[(usize, &str)]) -> (Editor, PathBuf) {
+        let root = std::env::temp_dir().join(format!("remacs-{test}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let input = root.join("input");
         let message =
             |json: &str| format!("printf 'Content-Length: {}\\r\\n\\r\\n%s' '{json}'", json.len());
         let initialized =
             r#"{"jsonrpc":"2.0","id":0,"result":{"capabilities":{"inlayHintProvider":true}}}"#;
-        // The first requests the server is sent, as it offers nothing else: the first is
-        // dropped as the project changed meanwhile, which asks again.
-        let modified =
-            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32801,"message":"content modified"}}"#;
-        let hints = r#"{"jsonrpc":"2.0","id":2,"result":[{"position":{"line":0,"character":5},"label":": i32","kind":1}]}"#;
-        let asked = |count| {
+        let replies = replies.iter().map(|(count, reply)| {
             format!(
-                "until [ \"$(grep -o textDocument/inlayHint {} | wc -l)\" -ge {count} ]; do sleep 0.02; done",
-                input.display()
+                "until [ \"$(grep -o textDocument/inlayHint {} | wc -l)\" -ge {count} ]; do sleep 0.02; done; {}",
+                input.display(),
+                message(reply)
             )
-        };
+        });
         let script = format!(
-            "{}; exec 3<&0; cat <&3 > {} & {}; {}; {}; {}; wait",
+            "{}; exec 3<&0; cat <&3 > {} & {}; wait",
             message(initialized),
             input.display(),
-            asked(1),
-            message(modified),
-            asked(2),
-            message(hints),
+            replies.collect::<Vec<_>>().join("; "),
         );
         let catalog = format!(
             "[[servers]]\nname = \"hinting\"\ncommand = \"sh\"\nargs = [\"-c\", {script:?}]\n\
@@ -331,29 +362,50 @@ mod tests {
         let plugin: &'static crate::LspPlugin =
             Box::leak(Box::new(crate::LspPlugin::new(catalog.leak())));
         let mut editor = Editor::new(&[plugin]);
-        let text = format!("let x = 1;\n{}", "y\n".repeat(9));
-        let buffer = Buffer::new("a.txt", Text::from(text.as_str()), "Fundamental");
+        let buffer = Buffer::new("a.txt", Text::from(text), "Fundamental");
         editor.add_buffer(buffer.with_file(root.join("a.txt")));
+        (editor, root)
+    }
+
+    /// Refreshes until the window buffer has hints in `bytes`, for at most 5 seconds.
+    fn hints_in(editor: &mut Editor, bytes: Range<usize>) -> Vec<InlayHint> {
         let started = Instant::now();
-        let shown = loop {
+        loop {
             editor.refresh();
-            let shown = editor.inlay_hints(0..10);
+            let shown = editor.inlay_hints(bytes.clone());
             if !shown.is_empty() || started.elapsed() > Duration::from_secs(5) {
-                break shown;
+                return shown;
             }
             std::thread::sleep(Duration::from_millis(20));
-        };
-        assert_eq!(shown, [InlayHint { offset: 5, text: ": i32".into() }]);
-        let input = std::fs::read_to_string(&input).unwrap();
+        }
+    }
+
+    /// The ranges the server was asked for hints of.
+    fn ranges_asked(root: &std::path::Path) -> Vec<serde_json::Value> {
+        let input = std::fs::read_to_string(root.join("input")).unwrap();
         let asked = input.split("Content-Length").filter(|message| message.contains("/inlayHint"));
-        let ranges: Vec<serde_json::Value> = asked
+        asked
             .filter_map(|message| serde_json::from_str(&message[message.find('{')?..]).ok())
             .map(|mut asked: serde_json::Value| asked["params"]["range"].take())
-            .collect();
+            .collect()
+    }
+
+    fn lines(start: u32, end: u32) -> serde_json::Value {
+        json!({ "start": { "line": start, "character": 0 }, "end": { "line": end, "character": 0 } })
+    }
+
+    #[test]
+    fn the_lines_in_view_are_asked_for_and_their_hints_shown() {
+        // The first requests the server is sent, as it offers nothing else: the first is
+        // dropped as the project changed meanwhile, which asks again.
+        let modified =
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32801,"message":"content modified"}}"#;
+        let hints = r#"{"jsonrpc":"2.0","id":2,"result":[{"position":{"line":0,"character":5},"label":": i32","kind":1}]}"#;
+        let text = format!("let x = 1;\n{}", "y\n".repeat(9));
+        let (mut editor, root) = hinting_editor("inlay", &text, &[(1, modified), (2, hints)]);
+        assert_eq!(hints_in(&mut editor, 0..10), [InlayHint { offset: 5, text: ": i32".into() }]);
         // The line in view, before the window's first layout, and a line more.
-        let range =
-            json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 2, "character": 0 } });
-        assert_eq!(ranges, [range.clone(), range], "{input}");
+        assert_eq!(ranges_asked(&root), [lines(0, 2), lines(0, 2)]);
 
         // Drawing a line not asked for wakes the editor once, to ask for it.
         let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -366,6 +418,65 @@ mod tests {
             assert!(editor.inlay_hints(eighth_line.clone()).is_empty());
         }
         assert_eq!(woken.load(std::sync::atomic::Ordering::Relaxed), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn each_window_on_a_buffer_is_asked_for_and_shows_its_hints() {
+        let top = r#"{"jsonrpc":"2.0","id":1,"result":[{"position":{"line":0,"character":1},"label":"top"}]}"#;
+        let below = r#"{"jsonrpc":"2.0","id":2,"result":[{"position":{"line":40,"character":1},"label":"below"}]}"#;
+        let (mut editor, root) =
+            hinting_editor("inlay-windows", &"ab\n".repeat(60), &[(2, top), (2, below)]);
+        editor.viewport.height = 5;
+        editor.split_window(remacs_core::Axis::Rows);
+        let other = editor.layout().windows()[1];
+        editor.display_window(other);
+        editor.viewport.first_line = 40;
+        editor.end_display();
+        let line = |editor: &Editor, line| editor.window_buffer().text().line_range(line).unwrap();
+
+        // Both windows show one buffer, so its hints are the same whichever is displayed;
+        // each is waited for, as the two answers may be read apart.
+        let (selected, below) = (line(&editor, 0), line(&editor, 40));
+        assert_eq!(hints_in(&mut editor, selected), [InlayHint { offset: 1, text: "top".into() }]);
+        assert_eq!(hints_in(&mut editor, below), [InlayHint { offset: 121, text: "below".into() }]);
+        // Asked once each, around the lines each window shows; no window asks again.
+        settle(&mut editor);
+        assert_eq!(ranges_asked(&root), [lines(0, 10), lines(35, 50)]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Refreshes for a while, for what a loop of requests would send to be written.
+    fn settle(editor: &mut Editor) {
+        for _ in 0..10 {
+            editor.refresh();
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    #[test]
+    fn a_window_showing_no_text_asks_once() {
+        let none = r#"{"jsonrpc":"2.0","id":1,"result":[]}"#;
+        let (mut editor, root) = hinting_editor("inlay-empty", "", &[(1, none), (1, none)]);
+        settle(&mut editor);
+        assert_eq!(ranges_asked(&root), [lines(0, 0)]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_hint_at_the_end_of_the_text_is_replaced_not_repeated() {
+        let first = r#"{"jsonrpc":"2.0","id":1,"result":[{"position":{"line":0,"character":2},"label":"old"}]}"#;
+        let second = r#"{"jsonrpc":"2.0","id":2,"result":[{"position":{"line":0,"character":3},"label":"new"}]}"#;
+        let (mut editor, root) = hinting_editor("inlay-end", "ab", &[(1, first), (2, second)]);
+        assert_eq!(hints_in(&mut editor, 0..2), [InlayHint { offset: 2, text: "old".into() }]);
+        editor.window_buffer_mut().insert("c");
+        let started = Instant::now();
+        while !editor.inlay_hints(0..3).iter().any(|hint| hint.text == "new") {
+            assert!(started.elapsed() < Duration::from_secs(5), "never answered again");
+            editor.refresh();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(editor.inlay_hints(0..3), [InlayHint { offset: 3, text: "new".into() }]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

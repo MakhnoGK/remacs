@@ -13,10 +13,15 @@ hints (`textDocument/inlayHint`).
   decorators. The text view puts the hints into a line's display text once it is cut to
   the columns in view: a character's cell starts after the hints before it and a range
   of the buffer ends before them, so faces, the region and the cursor never land on a
-  hint, and a click on one puts point on the character it goes before. Point, copying,
+  hint, and a click on one puts point on the character it goes before. A line its hints
+  push past the right edge fades there as one its text does (#237). Point, copying,
   search and every command see only the buffer. Hints are drawn in the faint color.
-- **The lines in view, with as many more on each side**: the window buffer's documents
-  ask for the hints of that range once per version they send, again when the server asks
+- **The lines in view, with as many more on each side**: each window's buffer's documents
+  ask for the hints of the range that window shows, so two windows on one buffer, scrolled
+  apart, each get theirs (#237); a request only gives way in a batch to a later one
+  holding its range, and hints outside every range some window shows are dropped, to
+  keep a buffer's hints to what its windows show. They ask once per version they send,
+  again when the server asks
   (`workspace/inlayHint/refresh`), when the settings or the toggle change, and when the
   lines in view leave the range asked. Hints an edit touches are dropped until the answer
   comes, those after it move with it, as semantic tokens' (ADR 0088). Scrolling with the
@@ -44,9 +49,5 @@ cost nothing more.
 
 - `inlayHint/resolve`: a hint's tooltip and the definitions its label parts lead to,
   once the text has a mouse hover to show them on.
-- Windows other than the selected one show the hints asked while their buffer was
-  selected; a second window on the same buffer, scrolled elsewhere, shows none there.
 - TypeScript 7's `tsc --lsp` is left to its defaults; how it takes inlay preferences is
   not settled yet.
-- Lines are cut to the window's width before hints widen them, so one ending past the
-  right edge only by its hints shows no fade there.
