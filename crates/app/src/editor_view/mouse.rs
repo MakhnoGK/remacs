@@ -277,12 +277,12 @@ impl EditorView {
         under.min(last_line).cmp(&line.min(last_line)) as isize
     }
 
-    /// The line drawn at `y` in the frame, scrolled past under the capsules included; none
+    /// The line drawn at `y` in the frame, scrolled past under the title bar included; none
     /// above the text, the line count below it.
     fn line_at(&self, y: Pixels) -> Option<usize> {
         let state = &self.window_state;
         let y = y - state.frame.origin.y;
-        let text_top = self.text_inset();
+        let text_top = self.top_inset();
         let rows = (y - text_top) / px(self.text_font().line_height);
         let row = state.vertical.shown() + rows;
         let row = (y >= text_top - state.fade_room && row >= 0.0).then_some(row as usize)?;

@@ -14,10 +14,6 @@ min-columns = 20
 # edge by.
 resize-step = 2
 
-# Pixels of the strip naming the buffer at the top of a window under another: 16 to 64.
-# Windows at the top name theirs in the title bar.
-header-height = 28.0
-
 # Pixels of the strip around the 1px line between windows where the mouse drags it to
 # resize them: 1 to 16.
 divider-grab-width = 6.0

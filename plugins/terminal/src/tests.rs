@@ -165,9 +165,9 @@ fn only_a_terminal_in_the_window_names_its_shell_in_the_status() {
 }
 
 /// Switched between with C-x b, where they are listed after the other buffers by their
-/// labels; counted in the status pill; in the window, named without tabs.
+/// labels; counted in the status pill; in the window, chips in place of its name.
 #[test]
-fn terminals_are_listed_apart_counted_and_named_without_tabs_in_the_window() {
+fn terminals_are_listed_apart_counted_and_chipped_in_the_window() {
     let mut editor = editor(SH);
     press(&mut editor, "C-`");
     press(&mut editor, "s-t");
@@ -198,7 +198,9 @@ fn terminals_are_listed_apart_counted_and_named_without_tabs_in_the_window() {
 
     press(&mut editor, "s-RET");
     let controls = editor.text_controls().expect("buttons over the terminal");
-    assert!(controls.tabs.is_none());
+    let chips = controls.tabs.expect("chips in its capsule").tabs;
+    assert_eq!(chips.len(), 2);
+    assert_eq!(chips.iter().filter(|chip| chip.selected).count(), 1);
     let window = editor.window_buffer();
     assert!(window.name().starts_with("*term: "));
     assert!(!editor.shown_name(window).starts_with("*term"));
@@ -213,7 +215,8 @@ fn a_terminal_moves_between_the_panel_and_the_window() {
     assert!(editor.window_buffer().name().starts_with("*term: "));
     assert_eq!(editor.shown_pane(), None);
     let controls = editor.text_controls().expect("buttons over the terminal");
-    assert!(controls.tabs.is_none(), "the title bar names it");
+    assert!(controls.tabs.is_some_and(|tabs| tabs.tabs.len() == 1), "its chip names it");
+    assert_eq!(controls.toolbar.len(), 1, "restore to the panel");
     wait_for(&mut editor, "the prompt", |screen| screen.notice.is_none());
     type_text(&mut editor, "echo in-window\n");
     wait_for_text(&mut editor, "\nin-window");

@@ -1,6 +1,6 @@
 # 0097 — Capsules in place of the title bar
 
-Status: accepted, 2026-12-01
+Status: accepted, 2026-12-01; the capsules over the top replaced by ADR 0098
 
 ## Decision
 

@@ -47,8 +47,7 @@ Status: accepted, 2026-10-20 (issue #90)
   in a window already showing it, else the most recent window but the selected one,
   without selecting it; with one window they replace its buffer as before
   (`Editor::display_file`).
-- **Each window names its buffer** (user, 2026-10-20): windows at the top in the title
-  bar over them, the others in a strip of `windows.toml` `header-height` at their top;
+- **Each window names its buffer** (user, 2026-10-20), in a title bar over its top (ADR 0098);
   the selected window's name is bright, the others' dim, and what the others show is
   dimmed a little (`inactive-opacity`, user, 2026-10-20). A 1px line divides windows.
   In other windows the cursor is hollow and there is no region or current line. Popups

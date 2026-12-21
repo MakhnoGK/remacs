@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use crate::editor::Editor;
 use crate::outline::{Fact, OutlineRow, ToolbarButton};
-use crate::pane::{PaneButton, Tabs};
+use crate::pane::Tabs;
 use crate::status::Tone;
 use crate::table::Action;
 
@@ -84,13 +84,11 @@ pub struct InlayHint {
 pub type InlayHintProvider = Rc<dyn Fn(&Editor, Range<usize>) -> Vec<InlayHint>>;
 
 /// Controls of a buffer drawn as text or as a screen, like an Emacs header line: buttons
-/// in the title bar and keys under the text, e.g. a process's Stop and Rerun.
+/// in its capsules and keys under the text, e.g. a process's Stop and Rerun.
 #[derive(Default)]
 pub struct TextControls {
     pub toolbar: Vec<ToolbarButton>,
-    /// Labelled with their keys, after the toolbar.
-    pub buttons: Vec<PaneButton>,
-    /// On the left of the title bar, e.g. one per terminal.
+    /// In place of its name, e.g. one per terminal.
     pub tabs: Option<Tabs>,
     pub hints: &'static [(&'static str, &'static str)],
     /// Beside the text when the window is wide enough, e.g. a commit's files.

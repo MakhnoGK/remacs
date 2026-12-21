@@ -114,7 +114,10 @@ pub fn render_screen(
         .size_full()
         .child(past_rows)
         .child(div().absolute().top(band).left_0().right_0().bottom_0().child(screen))
-        .when(above, |all| all.child(edge_fade(Edge::Top, f32::from(room), under)))
+        // The title bar over the band blurs the rows past; unblurred, they fade.
+        .when(above && !glass::blurs(), |all| {
+            all.child(edge_fade(Edge::Top, f32::from(room), under))
+        })
 }
 
 fn render_row(top: Pixels, line: &ScreenRow, cell: Cell) -> Vec<Div> {

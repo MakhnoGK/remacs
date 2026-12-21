@@ -1,12 +1,14 @@
-use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, ElementId, FontWeight, Stateful, div, prelude::*, px, rgb, rgba};
 use remacs_core::{Banner, BannerButton, BannerPart, Icon, Tone, ToolbarButton};
 use remacs_theme::{color, font, glass};
 
 use super::{BANNER_HEIGHT, BANNER_TOP, between_sides, chip_frame, ref_chip};
 use crate::editor_view::EditorView;
 use crate::table_view::clickable;
-use crate::tabs_view::CHIP_HEIGHT;
-use crate::widgets::{PILL_ITEM_RADIUS, StyleExt, icon, shadow, tone_color};
+use crate::widgets::{
+    PILL_BUTTON_WIDTH, StyleExt, TOOL_HEIGHT, TOOL_RADIUS, control, icon, shadow, tone_color,
+    tooltip,
+};
 
 /// What is in progress across the top: its name and refs, the step, the commit applied,
 /// how far the conflicts are, and the buttons to go on.
@@ -69,13 +71,15 @@ fn render_banner_button(button: BannerButton, cx: &mut Context<EditorView>) -> D
         .when(enabled, |element| clickable(element, button.action, cx))
 }
 
-/// Buttons at the right of the title bar, with a badge for what each would move.
+/// Flat icon buttons at the right of a window's title bar, named by their tooltips, with a
+/// badge for what each would move.
 pub fn render_toolbar(buttons: Vec<ToolbarButton>, cx: &mut Context<EditorView>) -> Div {
-    let buttons = buttons.into_iter().map(|button| toolbar_button(button, cx));
-    div().flex().gap(px(8.0)).children(buttons)
+    let buttons = (buttons.into_iter())
+        .map(|button| toolbar_button(&button, cx).tooltip(tooltip(button.label)));
+    div().flex().gap(px(2.0)).children(buttons)
 }
 
-fn toolbar_button(button: ToolbarButton, cx: &mut Context<EditorView>) -> Div {
+fn toolbar_button(button: &ToolbarButton, cx: &mut Context<EditorView>) -> Stateful<Div> {
     let enabled = button.enabled;
     let text = enabled.then(color::fg_body).unwrap_or_else(color::fg_muted);
     let count = button.count.filter(|_| enabled).map(|count| {
@@ -85,16 +89,20 @@ fn toolbar_button(button: ToolbarButton, cx: &mut Context<EditorView>) -> Div {
             .line_height(px(16.0))
             .child(count.to_string())
     });
-    div()
-        .row(6.0)
-        .bar(CHIP_HEIGHT, 10.0)
-        .rounded_fill(PILL_ITEM_RADIUS, glass::control())
-        .bordered(glass::control_border())
-        .shadow(vec![shadow(glass::shadow(0x99), 1.0, 2.0, 0.0)])
+    let element = div()
+        .row(4.0)
+        .justify_center()
+        .h(px(TOOL_HEIGHT))
+        .min_w(px(PILL_BUTTON_WIDTH))
+        .px(px(4.0))
+        .rounded(px(TOOL_RADIUS))
         .ui()
         .status_text(text)
         .child(icon(button.icon, text))
-        .child(button.label)
-        .children(count)
-        .when(enabled, |element| clickable(element, button.action, cx))
+        .children(count);
+    let id = ElementId::Name(button.label.clone().into());
+    match enabled {
+        true => clickable(control(id, element, false), button.action.clone(), cx),
+        false => element.id(id),
+    }
 }

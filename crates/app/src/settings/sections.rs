@@ -225,15 +225,25 @@ settings_sections! {
         pub completion: bool = true,
     }
 
-    /// The capsules over the window's top and bottom: macOS's window buttons, the title,
-    /// chips and toolbars, the echo area, the keys and the status; text and terminals go on
-    /// under them.
+    /// The glass bar over each window's top: macOS's window buttons, the title, chips and
+    /// toolbars; text and terminals go on under it, blurred.
+    #[derive(Clone, Copy)]
+    pub struct TitleBarSettings {
+        pub height: f32 = 52.0,
+        /// Of its tint, the theme's background: 0.0 clear, 1.0 opaque.
+        pub opacity: f32 = 0.6,
+        /// Pixels what is under it is blurred by; 0 leaves it sharp.
+        pub blur: f32 = 10.0,
+    }
+
+    /// The capsules over the window's bottom: the echo area, the keys and the status; text
+    /// and terminals go on under them.
     #[derive(Clone, Copy)]
     pub struct CapsuleSettings {
         /// Pixels from the window's edges to the capsules, and to the pane.
         pub margin: f32 = 14.0,
         pub height: f32 = 34.0,
-        /// Pixels between the capsules and the text clear of them.
+        /// Pixels between the title bar or the capsules and the text clear of them.
         pub text_gap: f32 = 10.0,
     }
 
@@ -251,6 +261,8 @@ settings_sections! {
         pub popup_duration: u64 = 100,
         /// Pixels it comes down by, or up by from the bottom row.
         pub popup_slide: f32 = 4.0,
+        /// Milliseconds the selected choice's thumb takes to slide to another in a well.
+        pub segment_duration: u64 = 240,
     }
 }
 
@@ -449,24 +461,27 @@ const WINDOW_BUTTON: f32 = 14.0;
 const WINDOW_BUTTON_PITCH: f32 = 23.0;
 
 impl CapsuleSettings {
-    /// From the window's top or bottom to where text clear of the capsules starts or ends.
-    pub fn text_inset(&self) -> f32 {
+    /// From the window's bottom to where text clear of the capsules ends.
+    pub fn bottom_inset(&self) -> f32 {
         self.margin + self.height + self.text_gap
     }
+}
 
-    /// Around macOS's window buttons in their capsule, alike on every side.
+impl TitleBarSettings {
+    /// Around macOS's window buttons in the bar: as far from its left as from its top.
     fn button_padding(&self) -> f32 {
         (self.height - WINDOW_BUTTON) / 2.0
     }
 
     /// The first window button's top left corner.
     pub fn window_buttons(&self) -> Point<Pixels> {
-        let at = px(self.margin + self.button_padding());
+        let at = px(self.button_padding());
         point(at, at)
     }
 
-    pub fn buttons_width(&self) -> f32 {
-        2.0 * WINDOW_BUTTON_PITCH + WINDOW_BUTTON + 2.0 * self.button_padding()
+    /// From the bar's left end to the last window button's right edge.
+    pub fn buttons_end(&self) -> f32 {
+        self.button_padding() + 2.0 * WINDOW_BUTTON_PITCH + WINDOW_BUTTON
     }
 }
 
@@ -481,6 +496,10 @@ impl TransitionsSettings {
 
     pub fn popup(&self) -> Transition {
         transition(self.popup_duration, self.popup_slide, Side::Above)
+    }
+
+    pub fn segment(&self) -> Duration {
+        Duration::from_millis(self.segment_duration)
     }
 }
 
