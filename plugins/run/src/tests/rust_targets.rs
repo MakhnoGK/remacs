@@ -146,8 +146,12 @@ fn cargo_runs_only_the_test_doctest_or_bench_picked() {
         "[package]\nname = \"api\"\nedition = \"2024\"\n\n[dev-dependencies]\ndivan = \"0.1\"\n\n\
          [[bench]]\nname = \"search\"\nharness = false\n\n[workspace]\n",
     );
-    write(&root.join("src/lib.rs"), "pub mod store;\n");
+    let lib = "//! ```\n//! assert_eq!(api::store::read(), 1);\n//! ```\n\npub mod store;\n";
     let store = "\
+//! ```
+//! api::store::reread();
+//! ```
+
 /// ```
 /// assert_eq!(api::store::read(), 1);
 /// ```
@@ -182,7 +186,8 @@ mod parse {
     fn small() {}
 }
 ";
-    let mut points = entries(&root, "src/store.rs", store);
+    let mut points = entries(&root, "src/lib.rs", lib);
+    points.extend(entries(&root, "src/store.rs", store));
     points.extend(entries(&root, "benches/search.rs", bench));
     let output = |name: &str| {
         let (_, _, _, command_line) =
@@ -204,6 +209,14 @@ mod parse {
     assert!(doctest.contains("running 1 test\ntest src/store.rs - store::read (line"), "{doctest}");
     let bench = output("bench parse::small");
     assert!(bench.contains("small") && !bench.contains("sized"), "{bench}");
+    let crate_doc = output("doctest src/lib.rs");
+    assert!(crate_doc.contains("running 1 test\ntest src/lib.rs - (line 1)"), "{crate_doc}");
+    // A module's `//!` blocks run with those of the items in it, all under its path.
+    let module_doc = output("doctest store");
+    assert!(module_doc.contains("running 3 tests\n"), "{module_doc}");
+    assert!(module_doc.contains("test src/store.rs - store (line 1) ... ok"), "{module_doc}");
+    let whole = output("bench search");
+    assert!(whole.contains("sized") && whole.contains("small"), "{whole}");
     fs::remove_dir_all(root).unwrap();
 }
 
