@@ -80,7 +80,7 @@ impl EditorView {
         let first_column = self.first_drawn_column();
         // One more for the column partly scrolled in.
         let columns = first_column..first_column + self.editor.viewport.width + 1;
-        let part = slice_line(text.chunks(range.clone()).flatten().copied(), columns);
+        let part = slice_line(text.chunks(range.clone()).flatten().copied(), columns.clone());
         let start = range.start + part.bytes.start;
         let end = range.start + part.bytes.end;
         let visible = start..end.min(start + MAX_RENDERED_LINE_BYTES);
@@ -88,12 +88,13 @@ impl EditorView {
         let source = text.bytes_in(visible.clone());
         let source = String::from_utf8_lossy(&source);
         let mut display_line = DisplayLine::part(&source, part.start, continues);
-        // shortcut: lines are cut to the window's columns before hints widen them, so a
-        // line ending past its right edge only by its hints shows no fade there; count hints
-        // in `slice_line` if that is seen.
         let hints = self.editor.inlay_hints(visible.clone());
         let hints = hints.iter().map(|hint| (hint.offset - visible.start, &*hint.text));
         display_line.insert_hints(hints);
+        // Lines are cut to the columns before hints widen them, which may push one past.
+        if !display_line.hints.is_empty() {
+            display_line.continues |= display_line.end_column() > columns.end;
+        }
         (display_line, visible)
     }
 

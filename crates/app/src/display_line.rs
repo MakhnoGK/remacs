@@ -151,6 +151,11 @@ impl DisplayLine {
         self.cells[0].before.1
     }
 
+    /// The display column `text` ends at, past the hints in it.
+    pub fn end_column(&self) -> usize {
+        self.cells[self.end_cell()].column
+    }
+
     /// Byte range of the cell the cursor covers at the line's `char_column`; past the end
     /// of the line it covers the newline, drawn as a space.
     pub fn cursor_cell(&mut self, char_column: usize) -> Range<usize> {
@@ -299,6 +304,8 @@ mod tests {
         let mut part = DisplayLine::part("cd", slice.start, slice.continues);
         part.insert_hints([(0, "x: ")]);
         assert_eq!((part.text.as_str(), part.first_column()), ("x: cd", 3));
+        // Its hints widen it, which tells whether it ends past the window's edge.
+        assert_eq!((line.end_column(), part.end_column()), (24, 8));
     }
 
     #[test]

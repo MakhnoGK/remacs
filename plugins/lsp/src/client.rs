@@ -47,7 +47,7 @@ use serde_json::{Value, json};
 use crate::LanguageServer;
 use crate::color::{self, Swatch};
 use crate::completion::{self, CompletionSupport, Origin};
-use crate::document::inlay::{self, Hint};
+use crate::document::inlay::{self, FoundHints};
 use crate::markdown::CodeModes;
 use crate::position::{Encoding, from_lsp, to_lsp};
 use crate::progress::Progress;
@@ -454,6 +454,7 @@ enum Pending {
     InlayHints {
         path: PathBuf,
         text: Snapshot,
+        range: Range<usize>,
     },
     Complete {
         id: u64,
@@ -540,7 +541,7 @@ struct Inbox {
     /// Bumped when the server asks for every file's tokens again, e.g. once it loaded.
     semantic_refreshes: u64,
     /// Likewise the newest hints of each file, and the server's asking for them again.
-    inlay_hints: HashMap<PathBuf, (Snapshot, Vec<Hint>)>,
+    inlay_hints: HashMap<PathBuf, Vec<FoundHints>>,
     inlay_hint_refreshes: u64,
     requests: HashMap<u64, Pending>,
     answers: Vec<Answer>,
@@ -848,8 +849,8 @@ impl Client {
         lock(&self.inbox).semantic_refreshes
     }
 
-    pub fn take_inlay_hints(&self, path: &Path) -> Option<(Snapshot, Vec<Hint>)> {
-        lock(&self.inbox).inlay_hints.remove(path)
+    pub fn take_inlay_hints(&self, path: &Path) -> Vec<FoundHints> {
+        lock(&self.inbox).inlay_hints.remove(path).unwrap_or_default()
     }
 
     /// How many times the server asked for every file's hints again.
@@ -1117,7 +1118,8 @@ impl Writer {
                         to_lsp(text, range.end, negotiated.encoding),
                     ),
                 });
-                let pending = Pending::InlayHints { path: path.clone(), text: text.clone() };
+                let (path, text, range) = (path.clone(), text.clone(), range.clone());
+                let pending = Pending::InlayHints { path, text, range };
                 self.ask(InlayHintRequest::METHOD, params, pending)
             }
             Outgoing::Complete { uri, id, text, start, offset, trigger, modes } => {
@@ -1397,12 +1399,16 @@ fn is_superseded(message: &Outgoing, later: &[Outgoing]) -> bool {
         (Outgoing::Pull { uri, .. }, Outgoing::Pull { uri: other, .. })
         | (Outgoing::Colors { uri, .. }, Outgoing::Colors { uri: other, .. })
         | (Outgoing::SemanticTokens { uri, .. }, Outgoing::SemanticTokens { uri: other, .. })
-        | (Outgoing::InlayHints { uri, .. }, Outgoing::InlayHints { uri: other, .. })
         | (Outgoing::Complete { uri, .. }, Outgoing::Complete { uri: other, .. })
         | (Outgoing::Signatures { uri, .. }, Outgoing::Signatures { uri: other, .. })
         | (Outgoing::CodeActions { uri, .. }, Outgoing::CodeActions { uri: other, .. }) => {
             uri == other
         }
+        // Each window asks for its own lines; a later request takes over only those it holds.
+        (
+            Outgoing::InlayHints { uri, range, .. },
+            Outgoing::InlayHints { uri: other, range: later, .. },
+        ) => uri == other && later.start <= range.start && range.end <= later.end,
         (Outgoing::AtPoint { question, .. }, Outgoing::AtPoint { question: other, .. }) => {
             question == other
         }
@@ -1736,10 +1742,11 @@ impl Reader {
                 lock(&self.inbox).semantic_tokens.insert(path, found);
                 (self.notifier)();
             }
-            Pending::InlayHints { path, text } => {
+            Pending::InlayHints { path, text, range } => {
                 let found = serde_json::from_value(result).unwrap_or_default();
                 let hints = inlay::decode(found, &text, self.encoding);
-                lock(&self.inbox).inlay_hints.insert(path, (text, hints));
+                let found = FoundHints { text, range, hints };
+                lock(&self.inbox).inlay_hints.entry(path).or_default().push(found);
                 (self.notifier)();
             }
             Pending::Complete { id, origin } => {

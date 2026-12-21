@@ -1,10 +1,12 @@
 use std::io;
 use std::mem;
+use std::ops::Range;
 use std::path::Path;
 
 use super::Editor;
 use crate::buffer::{Buffer, BufferId};
 use crate::command::CommandResult;
+use crate::viewport::Viewport;
 use crate::window::{Axis, Layout, WindowId};
 
 /// The window [`Editor::display_window`] made the window buffer, and where its buffer
@@ -27,6 +29,20 @@ impl Editor {
     /// unless another is displayed.
     pub fn displayed_window(&self) -> WindowId {
         self.displayed.as_ref().map_or(self.windows.selected(), |displayed| displayed.window)
+    }
+
+    /// The buffer each window shows and the lines of it in view, the selected window's
+    /// first.
+    pub fn lines_in_windows(&self) -> Vec<(BufferId, Range<usize>)> {
+        let lines = |buffer: &Buffer, viewport: &Viewport| {
+            viewport.first_line..viewport.last_line(&buffer.shown_lines()) + 1
+        };
+        let selected = (self.buffers[0].id(), lines(&self.buffers[0], &self.viewport));
+        let others = self.windows.others.iter().filter_map(|window| {
+            let buffer = self.buffers.iter().find(|buffer| buffer.id() == window.buffer)?;
+            Some((window.buffer, lines(buffer, &window.viewport)))
+        });
+        std::iter::once(selected).chain(others).collect()
     }
 
     pub fn window_count(&self) -> usize {

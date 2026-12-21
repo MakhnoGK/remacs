@@ -1111,13 +1111,15 @@ pub(crate) fn sync(editor: &mut Editor, servers: &'static [LanguageServer]) {
     hand_over_answers(editor);
     let clients = editor.plugin_state::<Clients>();
     let (painting, paintings) = (Rc::clone(&clients.painting), clients.paintings);
-    let (hinting, in_view) = (inlay::hinting(editor), inlay::lines_in_view(editor));
+    let (hinting, windows) = (inlay::hinting(editor), editor.lines_in_windows());
     // After the answers, so that a file a definition opened is attached at once.
     for index in 0..editor.buffers().len() {
         attach(editor, index, servers);
         let embedded = editor.embedded(&editor.buffers()[index]);
         let buffer = &mut editor.buffers_mut()[index];
         let (text, modified) = (buffer.text().snapshot(), buffer.is_modified());
+        let showing = windows.iter().filter(|(shown, _)| *shown == buffer.id());
+        let views: Vec<_> = showing.map(|(_, lines)| lines.clone()).collect();
         let Some(documents) = buffer.local_mut::<Documents>() else {
             continue;
         };
@@ -1131,8 +1133,7 @@ pub(crate) fn sync(editor: &mut Editor, servers: &'static [LanguageServer]) {
                     modified,
                     (&painting, paintings),
                 );
-                // The window buffer's, the one in view, are asked for.
-                document.update_hints(hinting, (index == 0).then(|| in_view.clone()));
+                document.update_hints(hinting, &views);
                 let (text, diagnostics) = synced?;
                 Some((document.checker(), text, diagnostics))
             })
